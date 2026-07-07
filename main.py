@@ -4,7 +4,6 @@ from utils.dataset import IPFlowDataset
 from models.gan import Generator, Discriminator, train_gan
 from models.ensemble_model import ELModel
 from train import train_model
-import random
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
@@ -14,7 +13,6 @@ import warnings
 warnings.filterwarnings('ignore')
 
 SEED = 42
-random.seed(SEED)
 np.random.seed(SEED)
 torch.manual_seed(SEED)
 torch.cuda.manual_seed_all(SEED)
