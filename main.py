@@ -1,15 +1,23 @@
+from utils.visualize import plot_confusion_matrix
 from utils.preprocess import preprocessing
 from utils.dataset import IPFlowDataset
 from models.gan import Generator, Discriminator, train_gan
 from models.ensemble_model import ELModel
 from train import train_model
+import random
+import numpy as np
 import torch
 from torch.utils.data import DataLoader
-import matplotlib.pyplot as plt
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+from utils.visualize import plot_confusion_matrix, plot_training_history
 import pandas as pd
 import warnings
 warnings.filterwarnings('ignore')
+
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+torch.cuda.manual_seed_all(SEED)
 
 if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -63,32 +71,7 @@ if __name__ == "__main__":
     input_size = X_train_scaled.shape[1]
     model = ELModel(input_size).to(device)
 
-    train_model(model, train_loader, test_loader, device)
+    model, history = train_model(model, train_loader, test_loader, device)
 
-    # Get model's predict
-    def plot_confusion_matrix(model, test_loader):
-        model.eval()
-        all_preds = []
-        all_labels = []
-
-        with torch.no_grad():
-            for batch_flows, batch_labels, batch_lengths in test_loader:
-                batch_flows = batch_flows.to(device)
-                batch_lengths = batch_lengths.to(device)
-
-                outputs = model(batch_flows, batch_lengths)
-                outputs = outputs.view(-1)
-
-                preds = torch.sigmoid(outputs)
-                preds = (preds > 0.5).float()
-                all_preds.extend(preds.cpu().numpy())
-                all_labels.extend(batch_labels.numpy())
-
-        cm = confusion_matrix(all_labels, all_preds, labels=[0, 1])
-
-        disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=[0, 1])
-        disp.plot(cmap=plt.cm.Blues)
-        plt.title('Confusion Matrix')
-        plt.show()
-
-    plot_confusion_matrix(model, test_loader)
+    plot_confusion_matrix(model, test_loader, device)
+    plot_training_history(history)
