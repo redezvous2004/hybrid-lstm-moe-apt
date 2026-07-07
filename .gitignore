@@ -1,4 +1,5 @@
 .env
+.codegraph
 data/
 __pycache__/
 *.pyc
