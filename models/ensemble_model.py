@@ -17,17 +17,17 @@ class ELModel(nn.Module):
             input_size=hidden_size,
             hidden_size=hidden_size,
             num_layers=1,
-            batch_first=True,
-            dropout=0.3
+            batch_first=True
         )
 
-        # Transformer Encoder
+        # Switch Transformer Encoder (top-1 routing, 4 experts)
         encoder_layer = SwitchTransformer(
             d_model=hidden_size,
             nhead=8,
-            num_experts=5,
-            hidden_dim=hidden_size,
+            num_experts=4,
+            hidden_dim=hidden_size * 4,
             dropout=0.3,
+            noise_std=0.1,
             batch_first=True
         )
         self.transformer = nn.TransformerEncoder(
@@ -61,7 +61,7 @@ class ELModel(nn.Module):
             x_sorted, lengths_sorted, batch_first=True
         )
 
-        # BiLSTM
+        # LSTM
         lstm_out, _ = self.lstm(packed_x)
 
         # Unpack LSTM output
@@ -83,6 +83,12 @@ class ELModel(nn.Module):
             lstm_out,
             src_key_padding_mask=key_padding_mask
         )  # (batch, seq_len, hidden_size)
+
+        # Retrieve load balancing auxiliary loss from Switch Transformer layers
+        self.aux_loss = sum(
+            layer.aux_loss for layer in self.transformer.layers
+            if hasattr(layer, 'aux_loss')
+        )
 
         # Mask out padding before pooling
         mask = (~key_padding_mask).float().unsqueeze(-1)
