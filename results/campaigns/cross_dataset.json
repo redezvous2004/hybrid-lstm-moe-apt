@@ -1,0 +1,49 @@
+{
+  "connections_only": {
+    "precision": 0.3644,
+    "recall": 0.875,
+    "f1": 0.5145,
+    "average_precision": 0.3801,
+    "auc": 0.819
+  },
+  "random_forest": {
+    "precision": 0.6135,
+    "recall": 0.943,
+    "f1": 0.7433,
+    "average_precision": 0.8834,
+    "auc": 0.9744
+  },
+  "boosting": {
+    "precision": 0.5333,
+    "recall": 0.9474,
+    "f1": 0.6825,
+    "average_precision": 0.8615,
+    "auc": 0.9701
+  },
+  "lstm_switch": {
+    "precision": 0.5537,
+    "recall": 0.9781,
+    "f1": 0.7063,
+    "average_precision": 0.8436,
+    "auc": 0.9742
+  },
+  "hybrid": {
+    "precision": 0.6176,
+    "recall": 0.9846,
+    "f1": 0.7585,
+    "average_precision": 0.9487,
+    "auc": 0.9909
+  },
+  "boosting + hybrid": {
+    "precision": 0.6296,
+    "recall": 0.9912,
+    "f1": 0.77,
+    "average_precision": 0.9251,
+    "auc": 0.9863
+  },
+  "sizes": {
+    "pairs": 1029,
+    "malicious": 152,
+    "training_campaigns": 81
+  }
+}
