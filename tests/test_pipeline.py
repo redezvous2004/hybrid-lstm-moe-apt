@@ -10,7 +10,7 @@ from models.ensemble_model import ELModel
 from models.gan import balance_with_gan
 from models.switch_transformer import SwitchMoELayer
 from utils.dataset import IPFlowDataset, group_by_pair, select_flows
-from utils.preprocess import clean, make_splits
+from utils.preprocess import campaign_groups, clean, make_splits
 
 CPU = torch.device('cpu')
 
@@ -50,7 +50,7 @@ def test_flow_labels_cannot_influence_which_flows_are_kept():
     first, last = table.copy(), table.copy()
     first.loc[attacked & ~pair.duplicated(keep='first'), 'Label'] = 'APT'
     last.loc[attacked & ~pair.duplicated(keep='last'), 'Label'] = 'APT'
-    a, b = make_splits(first, 5, 1), make_splits(last, 5, 1)
+    a, b = make_splits(first, 5, 1)[0], make_splits(last, 5, 1)[0]
     for name in ('train', 'valid', 'test'):
         assert torch.equal(getattr(a, name).sequences, getattr(b, name).sequences)
 
@@ -58,7 +58,7 @@ def test_flow_labels_cannot_influence_which_flows_are_kept():
 def test_no_pair_is_in_two_splits_and_constants_are_dropped():
     table = make_table()
     table['pair_id'] = table.groupby(table[['SrcIP', 'DstIP']].apply(lambda r: tuple(sorted(r)), axis=1)).ngroup().astype(float)
-    splits = make_splits(table, 30, 1)
+    splits = make_splits(table, 30, 1)[0]
     assert 'constant' not in splits.feature_names and 'DstPort' not in splits.feature_names
     column = splits.feature_names.index('pair_id')
     ids = [set(part.sequences[:, 0, column].tolist()) for part in (splits.train, splits.valid, splits.test)]
@@ -66,14 +66,43 @@ def test_no_pair_is_in_two_splits_and_constants_are_dropped():
     assert sum(map(len, ids)) == 60
 
 
-def test_arp_packets_are_not_flows():
-    table = make_table()
-    arp = table.head(3).assign(SrcIP='8.6.0.1', DstIP='8.0.6.4')
-    assert len(clean(pd.concat([table, arp]))) == len(clean(table))
+def test_misread_packets_and_other_protocols_are_removed():
+    table = make_table().assign(Protocol=6)
+    arp = table.head(3).assign(SrcIP='8.6.0.1', DstIP='8.0.6.4', Protocol=0)
+    ipv6 = table.head(3).assign(SrcIP='134.221.96.0', DstIP='0.0.0.32', Protocol=0)
+    udp = table.head(3).assign(DstIP='8.8.8.8', Protocol=17)
+    everything = pd.concat([table, arp, ipv6, udp])
+    assert len(clean(everything)) == len(table) + 3
+    assert len(clean(everything, tcp_only=True)) == len(table)
+
+
+def test_campaign_groups():
+    pairs = [('m1', 'c2'), ('m2', 'c2'), ('m2', 'c3'), ('m4', 'c4'), ('m1', 'web'), ('m9', 'web'), ('m9', 'news'), ('m9', 'mail')]
+    groups = campaign_groups(pairs, [1, 1, 1, 1, 0, 0, 0, 0]).tolist()
+    assert groups[0] == groups[1] == groups[2] == groups[4]  # linked by a server, then by a machine; benign traffic follows its machine
+    assert groups[5] == groups[6] == groups[7]
+    assert len({groups[0], groups[3], groups[5]}) == 3
+
+
+def test_folds_never_share_a_campaign_and_test_every_pair_once():
+    """9 machines with 5 to 6 pairs each; the feature `machine` identifies the machine."""
+    table = make_table(54)
+    machine = table['SrcIP'].str.split('.').str[-1].astype(int) % 9
+    local = table['SrcIP'].str.startswith('10.')
+    name = '10.0.0.' + machine.astype(str)
+    table['SrcIP'], table['DstIP'] = table['SrcIP'].where(~local, name), table['DstIP'].where(local, name)
+    table['machine'] = machine.astype(float)
+    folds = make_splits(table, 30, folds=3)
+    column = folds[0].feature_names.index('machine')
+    for fold in folds:
+        # the scaler maps equal values to equal values, so machines can be compared inside a fold
+        seen, tested = (set(part.sequences[:, 0, column].tolist()) for part in (fold.train, fold.test))
+        assert not seen & tested
+    assert sum(len(fold.test) for fold in folds) == 54
 
 
 def test_scaler_is_fitted_on_training_pairs_only():
-    splits = make_splits(make_table(), 30, 1)
+    splits = make_splits(make_table(), 30, 1)[0]
     flows = torch.cat([s[:n] for s, n in zip(splits.train.sequences, splits.train.lengths)])
     assert torch.allclose(flows.mean(0), torch.zeros(flows.size(1)), atol=1e-4)
 
@@ -141,6 +170,6 @@ def test_training_returns_the_weights_of_the_best_epoch(monkeypatch):
 
 def test_it_learns_an_easy_problem():
     torch.manual_seed(0)
-    splits = make_splits(make_table(90), 10, 1)
+    splits = make_splits(make_table(90), 10, 1)[0]
     model, _ = train.train_model(ELModel(len(splits.feature_names)), splits.train, splits.valid, CPU, epochs=6, lr=1e-3)
     assert train.evaluate(model, splits.test, CPU)['average_precision'] > 0.8
