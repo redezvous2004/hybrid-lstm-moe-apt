@@ -30,14 +30,19 @@ What can be reproduced from this repository: the 1,000 flows of `sample/`, 5 run
 
 | Model | Precision | Recall | F1 | Average precision |
 |---|---|---|---|---|
-| Number of flows only | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.640 ± 0.053 |
-| Logistic regression | 0.961 ± 0.033 | 0.982 ± 0.024 | 0.971 ± 0.018 | 0.957 ± 0.038 |
-| Random forest | 0.988 ± 0.014 | 0.977 ± 0.022 | 0.982 ± 0.015 | 0.998 ± 0.003 |
-| **LSTM + Switch Transformer** | 0.971 ± 0.031 | 0.953 ± 0.014 | 0.962 ± 0.019 | 0.991 ± 0.010 |
+| Always answer APT | 0.694 ± 0.000 | 1.000 ± 0.000 | 0.819 ± 0.000 | 0.694 ± 0.000 |
+| Number of flows only | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.628 ± 0.034 |
+| One threshold on one feature | 0.975 ± 0.031 | 0.865 ± 0.040 | 0.916 ± 0.022 | 0.936 ± 0.025 |
+| Logistic regression | 0.949 ± 0.032 | 0.965 ± 0.022 | 0.956 ± 0.024 | 0.935 ± 0.053 |
+| Random forest | 0.971 ± 0.026 | 0.977 ± 0.022 | 0.974 ± 0.019 | 0.995 ± 0.008 |
+| **LSTM + Switch Transformer** | 0.941 ± 0.031 | 0.935 ± 0.022 | 0.938 ± 0.025 | 0.983 ± 0.016 |
 
 This is a check that the pipeline works, not evidence about real traffic: the sample is tiny, and a pair counts as APT from 1 APT flow instead
-of 10. APT is the majority here, so the GAN is not used. The baselines are the useful part: on this sample **a random forest is as good as the
-neural network**. The network has to beat it on the full dataset to justify its cost.
+of 10. APT is the majority here, so the GAN is not used. What the table shows:
+
+- **The sample is easy.** One threshold on one feature already reaches an F1 of 0.92. The two classes may differ by how the traffic was captured, not only by
+  how attackers behave.
+- **The neural network does not beat a random forest.** It has to do so on the full dataset to justify its cost.
 
 ## Usage
 
@@ -59,6 +64,8 @@ python -m pytest
 
 1. **Features.** [CICFlowMeter](https://github.com/ahlashkari/CICFlowMeter) computes statistics of each flow: packet sizes, times between packets, flags… Addresses, ports
    and timestamps are not given to the model, so it cannot memorise hosts.
+   ARP packets are removed: CICFlowMeter reads their header as the IP addresses `8.6.0.1` and `8.0.6.4`, which made up 138 of the 475 benign
+   flows of the sample.
 2. **Sequences.** A→B and B→A belong to the same pair. A pair with more than 100 flows is reduced to 100 evenly spaced ones, without looking at the
    labels. A pair is `APT` if it has at least 10 APT flows.
 3. **Split.** 64 % training, 16 % validation, 20 % test, by pair: a pair is never in two sets. Scaling is learned from the training pairs only.
@@ -72,7 +79,7 @@ python -m pytest
 |---|---|
 | `main.py` | Command line: split, augment, train, test, report |
 | `train.py` | Training loop, early stopping, metrics |
-| `baselines.py` | Random forest, logistic regression, number of flows alone |
+| `baselines.py` | From "always APT" to a random forest, on the same splits |
 | `models/` | Classifier, mixture of experts, GAN |
 | `utils/` | Cleaning, splitting, sequences, plots |
 | `tests/` | Among others: labels cannot influence the input, no pair in two sets, best epoch restored |

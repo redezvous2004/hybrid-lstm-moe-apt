@@ -16,6 +16,28 @@
     "min_apt_flows": 1
   },
   "test": {
+    "always_apt": {
+      "accuracy": {
+        "mean": 0.6939,
+        "std": 0.0
+      },
+      "precision": {
+        "mean": 0.6939,
+        "std": 0.0
+      },
+      "recall": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "f1": {
+        "mean": 0.8193,
+        "std": 0.0
+      },
+      "average_precision": {
+        "mean": 0.6939,
+        "std": 0.0
+      }
+    },
     "number_of_flows_only": {
       "accuracy": {
         "mean": 0.3061,
@@ -34,74 +56,96 @@
         "std": 0.0
       },
       "average_precision": {
-        "mean": 0.6398,
-        "std": 0.0532
+        "mean": 0.6276,
+        "std": 0.034
+      }
+    },
+    "one_threshold": {
+      "accuracy": {
+        "mean": 0.8898,
+        "std": 0.0277
+      },
+      "precision": {
+        "mean": 0.975,
+        "std": 0.0307
+      },
+      "recall": {
+        "mean": 0.8647,
+        "std": 0.0399
+      },
+      "f1": {
+        "mean": 0.9156,
+        "std": 0.0224
+      },
+      "average_precision": {
+        "mean": 0.9365,
+        "std": 0.0253
       }
     },
     "logistic_regression": {
       "accuracy": {
-        "mean": 0.9592,
-        "std": 0.0258
+        "mean": 0.9388,
+        "std": 0.0341
       },
       "precision": {
-        "mean": 0.9611,
-        "std": 0.0333
+        "mean": 0.9487,
+        "std": 0.0318
       },
       "recall": {
-        "mean": 0.9824,
-        "std": 0.0235
+        "mean": 0.9647,
+        "std": 0.022
       },
       "f1": {
-        "mean": 0.9711,
-        "std": 0.0181
+        "mean": 0.9564,
+        "std": 0.0238
       },
       "average_precision": {
-        "mean": 0.9573,
-        "std": 0.0381
+        "mean": 0.9346,
+        "std": 0.0534
       }
     },
     "random_forest": {
       "accuracy": {
-        "mean": 0.9755,
-        "std": 0.02
+        "mean": 0.9633,
+        "std": 0.0271
       },
       "precision": {
-        "mean": 0.9882,
-        "std": 0.0144
+        "mean": 0.9712,
+        "std": 0.0256
       },
       "recall": {
         "mean": 0.9765,
         "std": 0.022
       },
       "f1": {
-        "mean": 0.9822,
-        "std": 0.0146
+        "mean": 0.9737,
+        "std": 0.0195
       },
       "average_precision": {
-        "mean": 0.9984,
-        "std": 0.0028
+        "mean": 0.9949,
+        "std": 0.0077
       }
     },
     "lstm_switch_transformer": {
       "accuracy": {
-        "mean": 0.9469,
-        "std": 0.0277
+        "mean": 0.9143,
+        "std": 0.0351
       },
       "precision": {
-        "mean": 0.9709,
-        "std": 0.0313
+        "mean": 0.9413,
+        "std": 0.0308
       },
       "recall": {
-        "mean": 0.9529,
-        "std": 0.0144
+        "mean": 0.9353,
+        "std": 0.022
       },
       "f1": {
-        "mean": 0.9616,
-        "std": 0.0195
+        "mean": 0.9382,
+        "std": 0.0248
       },
       "average_precision": {
-        "mean": 0.9906,
-        "std": 0.0096
+        "mean": 0.9834,
+        "std": 0.0159
       }
     }
   }

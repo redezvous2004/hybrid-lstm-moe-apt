@@ -11,6 +11,9 @@ from utils.dataset import IPFlowDataset, group_by_pair
 # Identifiers and capture details. A model that sees them can memorise hosts instead of learning behaviour.
 IGNORED_COLUMNS = ['publicIP', 'FlowID', 'SrcPort', 'DstPort', 'Timestamp', 'Protocol', 'FlowDuration']
 
+# CICFlowMeter reads ARP packets as if they were IP: the header bytes 08 06 00 01 08 00 06 04 become these two "addresses".
+ARP_ADDRESSES = ['8.6.0.1', '8.0.6.4']
+
 
 @dataclass
 class Splits:
@@ -21,7 +24,8 @@ class Splits:
 
 
 def clean(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop the ignored columns, the rows with a missing or infinite value, and exact duplicates."""
+    """Drop ARP packets, the ignored columns, the rows with a missing or infinite value, and exact duplicates."""
+    df = df[~(df['SrcIP'].isin(ARP_ADDRESSES) & df['DstIP'].isin(ARP_ADDRESSES))]
     df = df.drop(columns=[c for c in IGNORED_COLUMNS if c in df.columns])
     return df.replace([np.inf, -np.inf], np.nan).dropna().drop_duplicates().reset_index(drop=True)
 
