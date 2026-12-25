@@ -10,7 +10,7 @@ from models.ensemble_model import ELModel
 from models.gan import balance_with_gan
 from models.switch_transformer import SwitchMoELayer
 from utils.dataset import IPFlowDataset, group_by_pair, select_flows
-from utils.preprocess import make_splits
+from utils.preprocess import clean, make_splits
 
 CPU = torch.device('cpu')
 
@@ -64,6 +64,12 @@ def test_no_pair_is_in_two_splits_and_constants_are_dropped():
     ids = [set(part.sequences[:, 0, column].tolist()) for part in (splits.train, splits.valid, splits.test)]
     assert not (ids[0] & ids[1] or ids[0] & ids[2] or ids[1] & ids[2])
     assert sum(map(len, ids)) == 60
+
+
+def test_arp_packets_are_not_flows():
+    table = make_table()
+    arp = table.head(3).assign(SrcIP='8.6.0.1', DstIP='8.0.6.4')
+    assert len(clean(pd.concat([table, arp]))) == len(clean(table))
 
 
 def test_scaler_is_fitted_on_training_pairs_only():

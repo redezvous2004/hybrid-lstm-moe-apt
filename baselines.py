@@ -1,7 +1,9 @@
 """Simple models on the same splits. A deep model is only worth its cost if it beats these."""
 import numpy as np
+from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
 
 from train import scores
 
@@ -19,7 +21,9 @@ def run_baselines(splits, seed=42):
     train_x, test_x = summarise(splits.train), summarise(splits.test)
     train_y, test_y = splits.train.labels.numpy(), splits.test.labels.numpy()
     models = {
+        'always_apt': (DummyClassifier(strategy='constant', constant=1), slice(None)),
         'number_of_flows_only': (LogisticRegression(class_weight='balanced'), slice(-1, None)),
+        'one_threshold': (DecisionTreeClassifier(max_depth=1, class_weight='balanced', random_state=seed), slice(None)),
         'logistic_regression': (LogisticRegression(class_weight='balanced', max_iter=2000), slice(None)),
         'random_forest': (RandomForestClassifier(300, class_weight='balanced', random_state=seed), slice(None)),
     }
