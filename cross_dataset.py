@@ -11,7 +11,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
 
-from campaigns import FINAL, MODELS, add_final, load, train_and_score
+from campaigns import MODELS, load, train_and_score
 from collect import is_local
 from utils.behaviour import describe_pairs, first_hour
 from utils.preprocess import MISREAD_ADDRESSES, TCP
@@ -72,10 +72,10 @@ def main():
     seeds = (0, 1, 2)
     tasks = [(name, seed) for name in MODELS for seed in seeds]
     found = dict(zip(tasks, Parallel(args.jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
-    runs = [add_final({name: found[name, seed] for name in MODELS}) for seed in seeds]
+    runs = [{name: found[name, seed] for name in MODELS} for seed in seeds]
     summary = {name: {metric: round(float(np.mean([function(run[name]) for run in runs])), 4) for metric, function in {
         'precision': lambda p: precision_score(labels, p > 0.5), 'recall': lambda p: recall_score(labels, p > 0.5), 'f1': lambda p: f1_score(labels, p > 0.5),
-        'average_precision': lambda p: average_precision_score(labels, p), 'auc': lambda p: roc_auc_score(labels, p)}.items()} for name in [*MODELS, FINAL]}
+        'average_precision': lambda p: average_precision_score(labels, p), 'auc': lambda p: roc_auc_score(labels, p)}.items()} for name in MODELS}
     training = np.unique(data['campaign'][train][data['labels'][train] == 1])
     summary['sizes'] = {'pairs': len(labels), 'malicious': int(labels.sum()), 'training_campaigns': len(training)}
     args.out.parent.mkdir(parents=True, exist_ok=True)

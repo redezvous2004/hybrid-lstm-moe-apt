@@ -1,6 +1,6 @@
 """Compare detectors on the campaigns of dataset/campaigns.npz (built by collect.py).
 
-    python campaigns.py validate     # 5-fold cross-validation by campaign inside the training set: used to choose the model
+    python campaigns.py validate     # 5-fold cross-validation by campaign inside the training set, 3 times: used to choose the model
     python campaigns.py curve        # same, with fewer malware campaigns in the training set
     python campaigns.py test         # train on the training set, score the test campaigns and the real users
     python campaigns.py users        # same, but the training set also has the traffic of the other real users
@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from joblib import Parallel, delayed
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -21,11 +22,11 @@ from sklearn.metrics import average_precision_score, f1_score, precision_score, 
 from sklearn.model_selection import StratifiedGroupKFold
 
 from models.ensemble_model import ELModel
-from models.hybrid_model import HybridModel
+from models.connection_transformer import Bins, ConnectionTransformer
 
 DATASET = Path(__file__).parent / 'dataset' / 'campaigns.npz'
-MODELS = ['connections_only', 'random_forest', 'boosting', 'lstm_switch', 'hybrid']
-FINAL = 'boosting + hybrid'
+MODELS = ['connections_only', 'random_forest', 'boosting', 'la_lst', 'la_lst_2']
+FINAL = 'la_lst_2'
 BACKGROUND_WEIGHT = 4  # normal traffic of infected machines is rare but says most about what is malicious: repeat it in training
 
 
@@ -38,11 +39,11 @@ def load(path=DATASET):
     return data
 
 
-def train_network(name, data, train, score, seed=0, epochs=25, patience=5):
+def train_la_lst(data, train, score, seed=0, epochs=25, patience=5):
     """Fit on `train`, with one sixth of its campaigns to choose the epoch; return the malicious probability of the pairs `score`."""
     torch.manual_seed(seed)
     np.random.seed(seed)
-    labels, sequences, lengths, features = (data[k] for k in ('labels', 'sequences', 'lengths', 'features'))
+    labels, sequences, lengths = (data[k] for k in ('labels', 'sequences', 'lengths'))
     splitter = StratifiedGroupKFold(6, shuffle=True, random_state=seed)
     fit, valid = next(splitter.split(train, labels[train], data['campaign'][train]))
     fit, valid = train[fit], train[valid]
@@ -51,15 +52,11 @@ def train_network(name, data, train, score, seed=0, epochs=25, patience=5):
     real = np.arange(sequences.shape[1])[None] < lengths[:, None]
     flows = sequences[fit][real[fit]]
     sequences = torch.tensor((sequences - flows.mean(0)) / (flows.std(0) + 1e-6) * real[..., None], dtype=torch.float32)
-    mean, deviation = features[fit].mean(0), features[fit].std(0) + 1e-6
-    features = torch.tensor(np.clip((features - mean) / deviation, -5, 5), dtype=torch.float32)
     lengths, targets = torch.tensor(lengths), torch.tensor(labels, dtype=torch.float32)
-
-    hybrid = name == 'hybrid'
-    model = HybridModel(sequences.shape[2], features.shape[1]) if hybrid else ELModel(sequences.shape[2], 64)
+    model = ELModel(sequences.shape[2], 64)
 
     def forward(rows):
-        return model(sequences[rows], lengths[rows], *([features[rows]] if hybrid else [])).view(-1)
+        return model(sequences[rows], lengths[rows]).view(-1)
 
     @torch.no_grad()
     def predict(rows):
@@ -88,24 +85,95 @@ def train_network(name, data, train, score, seed=0, epochs=25, patience=5):
     return predict(score)
 
 
+def connection_columns(sequences, lengths):
+    """What is easier to read if it is computed once: time since the first connection, ratios, and changes from one connection to the next."""
+    up, down, up_pkts, down_pkts, _, gap = (sequences[..., i] for i in range(6))
+    order = np.broadcast_to(np.arange(sequences.shape[1]), up.shape)
+    x = np.stack([*np.moveaxis(sequences, -1, 0), np.log1p(np.cumsum(np.expm1(gap), axis=1)), up - up_pkts, down - down_pkts, up - down,
+                  up == 0, down == 0, np.log1p(order)], axis=-1)
+    x = np.concatenate([x, np.abs(np.diff(x[..., :5], axis=1, prepend=x[:, :1, :5]))], axis=-1)
+    return x[order < lengths[:, None]].astype(np.float32)  # real connections only, one after the other
+
+
+def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2e-3, bins=24):
+    """Fit on all of `train` for a fixed number of epochs; return the malicious probability of the pairs `score`.
+
+    Three things keep the network from learning the campaigns by heart: half of the connections are hidden, the network must guess the behaviour
+    of the hour from the visible ones, and examples are blended two by two.
+    """
+    torch.manual_seed(seed)
+    random = np.random.default_rng(seed)
+    labels, lengths, raw = data['labels'], data['lengths'], data['features']
+
+    # Bins and scaling are learned from the training pairs only
+    connections = connection_columns(data['sequences'], lengths)
+    owner = np.repeat(np.arange(len(lengths)), lengths)
+    known = connections[np.isin(owner, train)]
+    scaled = np.clip((connections - known.mean(0)) / (known.std(0) + 1e-6), -5, 5)
+    connections = np.concatenate([scaled, Bins(known, bins)(connections).reshape(len(scaled), -1)], axis=1).astype(np.float32)
+    connections = torch.tensor(np.concatenate([connections, np.zeros_like(connections[:1])]))  # the last row is the padding
+    index = np.full(data['sequences'].shape[:2], len(owner))
+    index[np.arange(index.shape[1]) < lengths[:, None]] = np.arange(len(owner))
+    index, size = torch.tensor(index), torch.tensor(lengths)
+    features = torch.tensor(Bins(raw[train], bins)(raw))
+    behaviour = torch.tensor(np.clip((raw - raw[train].mean(0)) / (raw[train].std(0) + 1e-6), -5, 5), dtype=torch.float32)
+
+    weight = np.where(data['kind'] == 'background', float(BACKGROUND_WEIGHT), 1.0)
+    for label in (0, 1):  # both classes count as much
+        rows = train[labels[train] == label]
+        weight[rows] *= len(train) / 2 / weight[rows].sum()
+    weight, targets = torch.tensor(weight, dtype=torch.float32), torch.tensor(labels, dtype=torch.float32)[:, None] * 0.9 + 0.05
+
+    model = ConnectionTransformer(connections.shape[1], raw.shape[1], bins)
+    average = copy.deepcopy(model).eval()  # moving average of the weights, more stable than the last ones
+
+    def inputs(rows):
+        return connections[index[rows, :int(size[rows].max())]], size[rows], features[rows]
+
+    groups = [{'params': [p for p in model.parameters() if p.ndim > 1], 'weight_decay': 1e-2},
+              {'params': [p for p in model.parameters() if p.ndim <= 1], 'weight_decay': 0.0}]
+    optimizer = torch.optim.AdamW(groups, lr=rate)
+    steps, step = epochs * int(np.ceil(len(train) / batch_size)), 0
+    for _ in range(epochs):
+        batches = []
+        for part in np.array_split(random.permutation(train), max(1, len(train) // (8 * batch_size))):
+            part = part[np.argsort(lengths[part] + random.random(len(part)))]  # similar lengths together: less padding
+            batches += [part[i:i + batch_size] for i in range(0, len(part), batch_size)]
+        for i in random.permutation(len(batches)):
+            rows, step = torch.tensor(batches[i]), step + 1
+            for group in optimizer.param_groups:
+                group['lr'] = rate * min(1, step / (0.1 * steps)) * (0.5 + 0.5 * np.cos(np.pi * min(1, step / steps)))
+            share, order = float(random.beta(0.2, 0.2)), torch.randperm(len(rows))
+            logits, guess = model(*inputs(rows), mix=(share, order))
+            target = share * targets[rows] + (1 - share) * targets[rows][order]
+            loss = F.binary_cross_entropy_with_logits(logits, target.expand_as(logits), reduction='none').mean(1)
+            optimizer.zero_grad()
+            ((loss * weight[rows]).mean() + 0.3 * F.smooth_l1_loss(guess, behaviour[rows])).backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            with torch.no_grad():
+                for a, b in zip(average.parameters(), model.parameters()):
+                    a.lerp_(b, 1 - min(0.99, (1 + step) / (10 + step)))
+    with torch.no_grad():
+        return np.concatenate([torch.sigmoid(average(*inputs(rows))[0]).mean(1).numpy() for rows in torch.tensor(score).split(256)]).astype(float)
+
+
 def train_and_score(name, data, train, score, seed=0):
     torch.set_num_threads(2)
+    if name == 'la_lst_2':
+        return train_la_lst_2(data, train, score, seed)
     background = train[data['kind'][train] == 'background']
     train = np.concatenate([train, *[background] * (BACKGROUND_WEIGHT - 1)])
-    if name in ('lstm_switch', 'hybrid'):
-        return train_network(name, data, train, score, seed)
+    if name == 'la_lst':
+        return train_la_lst(data, train, score, seed)
     features = data['features']
     if name == 'connections_only':
         features = features[:, data['feature_names'] == 'connections']
     model = {'connections_only': LogisticRegression(class_weight='balanced'),
              'random_forest': RandomForestClassifier(300, class_weight='balanced', min_samples_leaf=2, random_state=seed),
              'boosting': HistGradientBoostingClassifier(class_weight='balanced', max_iter=200, learning_rate=0.05, min_samples_leaf=20,
-                                                        l2_regularization=1, random_state=seed)}[name]
+                                                        l2_regularization=1, max_features=0.3, random_state=seed)}[name]
     return model.fit(features[train], data['labels'][train]).predict_proba(features[score])[:, 1]
-
-
-def add_final(predictions):
-    return {**predictions, FINAL: (predictions['boosting'] + predictions['hybrid']) / 2}
 
 
 def report(data, rows, p):
@@ -119,20 +187,25 @@ def report(data, rows, p):
             'auc_same_machines': roc_auc_score(labels[same_machines], p[same_machines]), 'infected_captures_found': found.mean()}
 
 
-def folds(data):
+def folds(data, repeat=0):
     rows = np.flatnonzero(data['split'] == 'train')
-    splitter = StratifiedGroupKFold(5, shuffle=True, random_state=0)
+    splitter = StratifiedGroupKFold(5, shuffle=True, random_state=repeat)
     return rows, [(rows[a], rows[b]) for a, b in splitter.split(rows, data['labels'][rows], data['campaign'][rows])]
 
 
-def validate(data, jobs, names=MODELS):
-    rows, parts = folds(data)
-    tasks = [(name, train, score) for name in names for train, score in parts]
-    results = Parallel(jobs)(delayed(train_and_score)(name, data, train, score) for name, train, score in tasks)
-    predictions = {name: np.zeros(len(data['labels'])) for name in names}
-    for (name, _, score), p in zip(tasks, results):
-        predictions[name][score] = p
-    return {name: report(data, rows, p[rows]) for name, p in add_final(predictions).items()}
+def validate(data, jobs, repeats=3):
+    """Three different ways to make the folds: the difference between two good models is smaller than the effect of one division."""
+    tasks = [(name, repeat, fold) for name in MODELS for repeat in range(repeats) for fold in range(5)]
+    divisions = [folds(data, repeat) for repeat in range(repeats)]
+    results = Parallel(jobs)(delayed(train_and_score)(name, data, *divisions[repeat][1][fold]) for name, repeat, fold in tasks)
+    predictions = {(name, repeat): np.zeros(len(data['labels'])) for name, repeat, _ in tasks}
+    for (name, repeat, fold), p in zip(tasks, results):
+        predictions[name, repeat][divisions[repeat][1][fold][1]] = p
+    summary = {}
+    for name in MODELS:
+        table = pd.DataFrame([report(data, divisions[0][0], predictions[name, repeat][divisions[0][0]]) for repeat in range(repeats)])
+        summary[name] = {**table.mean(), 'f1_by_division': table.f1.round(4).tolist(), 'average_precision_by_division': table.average_precision.round(4).tolist()}
+    return summary
 
 
 def curve(data, jobs, sizes=(3, 6, 12, 24, 48), repeats=4):
@@ -180,13 +253,13 @@ def test(data, jobs, seeds=(0, 1, 2)):
     score = np.concatenate([rows, users])
     tasks = [(name, seed) for name in MODELS for seed in seeds]
     results = dict(zip(tasks, Parallel(jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
-    runs = [add_final({name: results[name, seed] for name in MODELS}) for seed in seeds]
+    runs = [{name: results[name, seed] for name in MODELS} for seed in seeds]
     summary = {}
     for name in runs[0]:
         table = pd.DataFrame([{**report(data, rows, run[name][:len(rows)]), 'false_alarms_real_users': (run[name][len(rows):] > 0.5).mean()}
                               for run in runs])
         summary[name] = {**table.mean(), 'f1_std': table.f1.std(ddof=0), 'f1_interval': interval(data, rows, runs[0][name][:len(rows)])}
-    for other in ('lstm_switch', 'random_forest'):
+    for other in ('la_lst', 'random_forest', 'boosting'):
         summary[FINAL][f'f1_advantage_over_{other}'] = interval(data, rows, runs[0][FINAL][:len(rows)], runs[0][other][:len(rows)])
     alarms = pd.Series(runs[0][FINAL][len(rows):] > 0.5).groupby(data['capture'][users]).mean()
     summary[FINAL]['false_alarms_by_user'] = alarms.round(4).to_dict()
@@ -204,9 +277,9 @@ def users(data, jobs):
         return train_and_score(name, data, np.concatenate([train, people[~out]]), np.concatenate([rows, people[out]]))
 
     results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
-    runs = {group: add_final({name: results[name, group] for name in MODELS}) for group in groups}
+    runs = {group: {name: results[name, group] for name in MODELS} for group in groups}
     summary = {}
-    for name in [*MODELS, FINAL]:
+    for name in MODELS:
         alarms = np.zeros(len(people))
         for group in groups:
             alarms[data['campaign'][people] == group] = runs[group][name][len(rows):] > 0.5
@@ -228,7 +301,8 @@ def main():
     (args.out / f'{args.step}.json').write_text(json.dumps(rounded, indent=2) + '\n', encoding='utf-8')
     table = pd.DataFrame(rounded).T
     print(table[[c for c in table if not isinstance(table[c].dropna().iloc[0], (list, dict))]].astype(float).round(3).to_string())
-    print({k: v for k, v in rounded.get(FINAL, {}).items() if isinstance(v, (list, dict))})
+    for name, values in rounded.items():
+        print(name, {k: v for k, v in values.items() if isinstance(v, (list, dict))})
 
 
 if __name__ == '__main__':
