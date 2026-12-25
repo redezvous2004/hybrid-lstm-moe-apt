@@ -27,37 +27,32 @@ class SwitchMoELayer(nn.Module):
         ])
         self.gate = nn.Linear(d_model, num_experts)
 
-    def forward(self, x):
-        batch_size, seq_len, d_model = x.shape
+    def forward(self, x, padding_mask=None):
+        """Returns the output and the load-balancing loss. Padding (True in `padding_mask`) is not routed: most positions are padding,
+        and counting them would balance the experts on empty flows instead of real ones."""
+        if padding_mask is None:
+            padding_mask = torch.zeros(x.shape[:2], device=x.device)
+        real = padding_mask == 0  # nn.TransformerEncoder turns the boolean mask into floats: 0 = real, -inf = padding
+        tokens = x[real]  # (number of real flows, d_model)
 
-        logits = self.gate(x)  # (batch, seq_len, num_experts)
+        logits = self.gate(tokens)
         if self.training and self.noise_std > 0:
-            noise = torch.randn_like(logits) * self.noise_std
-            logits = logits + noise
+            logits = logits + torch.randn_like(logits) * self.noise_std
+        router_probs = F.softmax(logits, dim=-1)
+        gate_scores, expert_indices = router_probs.max(dim=-1)
 
-        router_probs = F.softmax(logits, dim=-1)  # (batch, seq_len, num_experts)
+        # n * sum(f_i * P_i): f = share of flows sent to each expert, P = mean probability of each expert (Fedus et al., eq. 4)
+        f = F.one_hot(expert_indices, self.num_experts).float().mean(dim=0)
+        aux_loss = self.num_experts * (f * router_probs.mean(dim=0)).sum()
 
-        gate_scores, expert_indices = router_probs.max(dim=-1)  # (batch, seq_len)
-
-        total_tokens = batch_size * seq_len
-        f = torch.zeros(self.num_experts, device=x.device)
-        for i in range(self.num_experts):
-            f[i] = (expert_indices == i).float().sum() / total_tokens
-        P = router_probs.mean(dim=[0, 1])
-        aux_loss = self.num_experts * (f * P).sum()
-
-        x_flat = x.reshape(-1, d_model)
-        expert_indices_flat = expert_indices.reshape(-1)
-        gate_scores_flat = gate_scores.reshape(-1)
-
-        output = torch.zeros_like(x_flat)
-        for i in range(self.num_experts):
-            mask = (expert_indices_flat == i)
+        routed = torch.zeros_like(tokens)
+        for i, expert in enumerate(self.experts):
+            mask = expert_indices == i
             if mask.any():
-                expert_output = self.experts[i](x_flat[mask])
-                output[mask] = expert_output * gate_scores_flat[mask].unsqueeze(-1)
+                routed[mask] = (expert(tokens[mask]) * gate_scores[mask].unsqueeze(-1)).to(routed.dtype)
 
-        output = output.reshape(batch_size, seq_len, d_model)
+        output = torch.zeros_like(x)
+        output[real] = routed
         return output, aux_loss
 
 
@@ -86,7 +81,7 @@ class SwitchTransformer(nn.Module):
         src = src + self.dropout(src2)
         src = self.norm1(src)
 
-        src2, self.aux_loss = self.moe(src)
+        src2, self.aux_loss = self.moe(src, src_key_padding_mask)
         src = src + self.dropout(src2)
         src = self.norm2(src)
         return src
