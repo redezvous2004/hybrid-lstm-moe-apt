@@ -1,0 +1,154 @@
+{
+  "settings": {
+    "data": "flowFeatures.csv",
+    "out": "tcp_new_campaigns",
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "folds": 3,
+    "tcp_only": true,
+    "epochs": 30,
+    "gan_epochs": 100,
+    "no_gan": false,
+    "max_flows": 100,
+    "min_apt_flows": 1
+  },
+  "test": {
+    "always_apt": {
+      "accuracy": {
+        "mean": 0.2051,
+        "std": 0.0
+      },
+      "precision": {
+        "mean": 0.2051,
+        "std": 0.0
+      },
+      "recall": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "f1": {
+        "mean": 0.3404,
+        "std": 0.0
+      },
+      "average_precision": {
+        "mean": 0.2051,
+        "std": 0.0
+      }
+    },
+    "number_of_flows_only": {
+      "accuracy": {
+        "mean": 0.9319,
+        "std": 0.0009
+      },
+      "precision": {
+        "mean": 0.8123,
+        "std": 0.0014
+      },
+      "recall": {
+        "mean": 0.8689,
+        "std": 0.005
+      },
+      "f1": {
+        "mean": 0.8396,
+        "std": 0.0026
+      },
+      "average_precision": {
+        "mean": 0.772,
+        "std": 0.0011
+      }
+    },
+    "one_threshold": {
+      "accuracy": {
+        "mean": 0.8652,
+        "std": 0.0007
+      },
+      "precision": {
+        "mean": 0.6517,
+        "std": 0.0026
+      },
+      "recall": {
+        "mean": 0.7361,
+        "std": 0.0033
+      },
+      "f1": {
+        "mean": 0.6913,
+        "std": 0.0008
+      },
+      "average_precision": {
+        "mean": 0.5707,
+        "std": 0.0066
+      }
+    },
+    "logistic_regression": {
+      "accuracy": {
+        "mean": 0.9129,
+        "std": 0.0099
+      },
+      "precision": {
+        "mean": 0.8765,
+        "std": 0.0297
+      },
+      "recall": {
+        "mean": 0.6697,
+        "std": 0.0355
+      },
+      "f1": {
+        "mean": 0.7589,
+        "std": 0.0292
+      },
+      "average_precision": {
+        "mean": 0.788,
+        "std": 0.0119
+      }
+    },
+    "random_forest": {
+      "accuracy": {
+        "mean": 0.9353,
+        "std": 0.0068
+      },
+      "precision": {
+        "mean": 0.9567,
+        "std": 0.0089
+      },
+      "recall": {
+        "mean": 0.717,
+        "std": 0.031
+      },
+      "f1": {
+        "mean": 0.8194,
+        "std": 0.0219
+      },
+      "average_precision": {
+        "mean": 0.949,
+        "std": 0.0079
+      }
+    },
+    "lstm_switch_transformer": {
+      "accuracy": {
+        "mean": 0.942,
+        "std": 0.0092
+      },
+      "precision": {
+        "mean": 0.9428,
+        "std": 0.0047
+      },
+      "recall": {
+        "mean": 0.7635,
+        "std": 0.0494
+      },
+      "f1": {
+        "mean": 0.8428,
+        "std": 0.0294
+      },
+      "average_precision": {
+        "mean": 0.8983,
+        "std": 0.0297
+      }
+    }
+  }
+}

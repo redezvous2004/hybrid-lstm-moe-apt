@@ -5,8 +5,6 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 
-from train import scores
-
 
 def summarise(dataset):
     """Mean and standard deviation of each feature over the real flows, plus the number of flows."""
@@ -18,8 +16,8 @@ def summarise(dataset):
 
 
 def run_baselines(splits, seed=42):
-    train_x, test_x = summarise(splits.train), summarise(splits.test)
-    train_y, test_y = splits.train.labels.numpy(), splits.test.labels.numpy()
+    """APT probability of each test pair, for each baseline."""
+    train_x, test_x, train_y = summarise(splits.train), summarise(splits.test), splits.train.labels.numpy()
     models = {
         'always_apt': (DummyClassifier(strategy='constant', constant=1), slice(None)),
         'number_of_flows_only': (LogisticRegression(class_weight='balanced'), slice(-1, None)),
@@ -27,5 +25,5 @@ def run_baselines(splits, seed=42):
         'logistic_regression': (LogisticRegression(class_weight='balanced', max_iter=2000), slice(None)),
         'random_forest': (RandomForestClassifier(300, class_weight='balanced', random_state=seed), slice(None)),
     }
-    return {name: scores(test_y, model.fit(train_x[:, columns], train_y).predict_proba(test_x[:, columns])[:, 1])
+    return {name: model.fit(train_x[:, columns], train_y).predict_proba(test_x[:, columns])[:, 1].tolist()
             for name, (model, columns) in models.items()}
