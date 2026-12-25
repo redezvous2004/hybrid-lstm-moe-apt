@@ -1,18 +1,91 @@
-# LA-LST: LSTM + Switch Transformer for APT detection
+# LA-LST: detecting malware traffic with an LSTM and a Switch Transformer
 
-Detects **Advanced Persistent Threat (APT)** traffic. Network flows are grouped by pair of IP addresses, and a neural network (LSTM followed
-by a Switch Transformer with a mixture of experts) classifies the sequence of flows of each pair as `APT` or `BENIGN`.
+Finds the traffic that malware sends to its servers, from connection logs only: how often two machines talk, how much and at what rhythm, never the content.
 
-```
-flows (CICFlowMeter) → one sequence per IP pair → GAN adds APT sequences if they are the minority → LSTM → Switch Transformer → APT?
-```
+The project has two parts:
+
+| | Part 1: many campaigns | Part 2: original experiment |
+|---|---|---|
+| Data | 229 public captures, 93 malware campaigns, included in `dataset/` | 1 dataset, 14 groups of linked attacks, not included |
+| One example | what a machine and a server did during **one hour** | up to 100 flows between two addresses |
+| Model | hybrid network + gradient boosting | LSTM + Switch Transformer, GAN |
+| Code | `collect.py`, `campaigns.py`, `cross_dataset.py` | `main.py` |
+
+A *campaign* is a set of captures of the same malware, or that contact the same malicious server.
 
 ## Results
 
-**Short version:** F1 is 0.97 when the test traffic resembles the training traffic, and **0.84 on attack campaigns the model has never seen**. In that second,
-more realistic case its F1 is no better than that of counting the flows between two addresses.
+**Short version.** On 30 malware campaigns never seen in training, F1 is **0.91** (0.87 with the original network). But on computers in everyday use, the same model
+raises a false alarm for **40 %** of the servers they contact, against 3 % on the laboratory's clean machines. Training on other everyday computers lowers this to
+**17 %**. That is still far too many for real use: this is a study, not a product.
 
-### Full dataset
+### Part 1: many campaigns
+
+**Why.** In part 2 counting flows was as good as the neural network. One reason: infected machines had been recorded for weeks (median 386 hours per pair) and normal
+ones for minutes (0.1 hour), so the *length of the recording* gave the answer away. Here every pair is observed for exactly one hour, and counting connections alone falls to an F1 of 0.28.
+
+**Choosing the model.** 5-fold cross-validation on the training campaigns; a campaign is never on both sides:
+
+| Validation | F1 | Average precision | False alarms, clean machines | False alarms, infected machines |
+|---|---|---|---|---|
+| Number of connections only | 0.465 | 0.462 | 41.9 % | 15.2 % |
+| Random forest | 0.824 | 0.928 | 4.8 % | 18.6 % |
+| Gradient boosting | 0.849 | 0.936 | 3.6 % | 25.7 % |
+| LSTM + Switch Transformer (model of part 2) | 0.808 | 0.931 | 2.7 % | 15.2 % |
+| Hybrid network | 0.835 | 0.938 | 4.0 % | 19.1 % |
+| **Boosting + hybrid (average)** | **0.858** | **0.945** | 3.3 % | 19.3 % |
+
+"Infected machines" are their harmless connections, to Microsoft, Mozilla, certificate authorities… They matter: without such examples in training, a model learns to recognise
+*the laboratory's infected computer* instead of the malware. In a first version it flagged 74 % of this harmless traffic.
+
+**Test.** 30 other campaigns and 5 other clean machines (mean of 3 runs), then 6 captures of computers in everyday use before they were infected:
+
+| Test | Precision | Recall | F1 | Average precision | False alarms, clean machines | False alarms, infected machines | False alarms, everyday computers |
+|---|---|---|---|---|---|---|---|
+| Number of connections only | 0.288 | 0.276 | 0.282 | 0.333 | 36.8 % | 25.2 % | 26.2 % |
+| Random forest | 0.853 | 0.963 | 0.905 | 0.947 | 4.4 % | 50.9 % | 32.6 % |
+| Gradient boosting | 0.873 | 0.962 | 0.915 | 0.963 | 3.6 % | 44.1 % | 38.8 % |
+| LSTM + Switch Transformer | 0.882 | 0.857 | 0.869 | 0.948 | 2.9 % | 36.8 % | 40.1 % |
+| Hybrid network | 0.878 | 0.903 | 0.890 | 0.949 | 3.3 % | 38.1 % | 42.5 % |
+| **Boosting + hybrid** | 0.878 | 0.937 | **0.907** | 0.962 | 3.2 % | 42.3 % | 40.0 % |
+
+- **Better than the original network**: +0.01 to +0.19 F1 (95 % interval, drawing whole campaigns at random).
+- **Not better than simpler models.** Boosting alone does as well, and the advantage over a random forest is not significant (−0.002 to +0.033).
+- **The F1 hides the main weakness.** Its benign examples are mostly the laboratory's clean machines, which are easy. The two last columns show the difficult ones.
+- The F1 is uncertain: its 95 % interval is 0.80 to 0.96, because 30 campaigns are few.
+
+**Adding everyday computers to the training set.** Each one is tested by a model trained with the others, never with itself:
+
+| | False alarms, everyday computers: before → after | F1 on the test campaigns: before → after |
+|---|---|---|
+| Random forest | 32.6 % → **12.8 %** | 0.905 → 0.876 |
+| Gradient boosting | 38.8 % → 16.4 % | 0.915 → 0.876 |
+| LSTM + Switch Transformer | 40.1 % → 20.8 % | 0.869 → 0.864 |
+| Hybrid network | 42.5 % → 20.0 % | 0.890 → 0.877 |
+| **Boosting + hybrid** | 40.0 % → 17.0 % | 0.907 → **0.896** |
+
+From one computer to another it varies from 10 % to 37 %. The variety of *normal* traffic is what the model lacks most.
+
+**Does more data help?** Yes. Boosting, validation, 4 random draws of campaigns:
+
+| Malware campaigns in training | 3 | 6 | 12 | 24 | 48 |
+|---|---|---|---|---|---|
+| F1 | 0.17 | 0.31 | 0.56 | 0.73 | 0.84 |
+| Recall | 0.10 | 0.19 | 0.40 | 0.61 | 0.78 |
+
+**Another dataset.** Trained on part 1 without the campaigns that contact a server of part 2 (81 campaigns left), tested on part 2 (1,029 pairs, 152 malicious), whose
+flows were measured by another tool: the final model finds **99 %** of the malicious pairs, with a precision of 0.63 and an average precision of 0.925. The threshold
+does not transfer (too many alarms), the ranking does.
+
+### Part 2: original experiment
+
+The malicious traffic of this dataset is labelled `APT` (advanced persistent threat), and this part keeps the name. It is not accurate: 121 of its 143 public malicious addresses also appear in
+captures of Emotet, TrickBot or Dridex, which are banking trojans and botnets.
+
+F1 is 0.97 when the test traffic resembles the training traffic, and **0.84 on attack campaigns the model has never seen**. In that second, more realistic case it is no better than
+counting the flows between two addresses.
+
+#### Full dataset
 
 1,671,393 flows, 1,884 IP pairs. Three tests:
 
@@ -46,14 +119,14 @@ What this shows:
 - **Random splits overestimate it.** The neural network goes from 0.97 to 0.84 on new campaigns; its recall
   is 0.76, so about one malicious pair in four is missed.
 - **Counting flows is a strong baseline.** Infected machines contact their server again and again: half of the APT pairs have more than 3,000 flows,
-  against 6 for benign ones (the baseline counts up to 100, like the network). Part of this is real behaviour, part may be how long each capture lasted.
+  against 6 for benign ones (the baseline counts up to 100, like the network). Much of it is how long each capture lasted, see part 1.
 - **The neural network does not clearly beat a random forest** on new campaigns: slightly better F1, lower average precision.
 - **The GAN brings no measurable gain.** Without it, F1 is 0.962 in test 2 (with: 0.974) and 0.859 in test 3 (with: 0.843), all within the variation between runs.
 
 The first version of this project, still in the [notebook](notebook_file/LA_LST.ipynb), reported an F1 of 0.979. That number was optimistic: flows were chosen using their labels, also
 in the test set, and the test score was displayed after every epoch.
 
-### Sample dataset
+#### Sample dataset
 
 The full dataset is too large for this repository. The 1,000 flows of `sample/` only check that the pipeline works (5 runs):
 
@@ -71,20 +144,54 @@ The full dataset is too large for this repository. The 1,000 flows of `sample/` 
 ```bash
 pip install -r requirements.txt
 
-# the sample, about 2 minutes on a CPU
+# Part 1. The dataset is in the repository; 2 to 10 minutes each on a CPU
+python campaigns.py validate
+python campaigns.py test
+python campaigns.py users
+python campaigns.py curve
+
+# Build the dataset again from the public logs (1.6 GB, about 40 minutes)
+python collect.py --logs data/zeek --tranco data/top-1m.csv
+
+# Part 2. The sample, about 2 minutes on a CPU
 python main.py --data sample/sample_data.csv --max-flows 30 --seeds 0 1 2 3 4 --out results/sample
 
-# the three tests on the full dataset, 10 to 20 minutes each on a CPU
+# Part 2 on the full dataset, 10 to 20 minutes each on a CPU
 python main.py --data data/flowFeatures.csv --seeds 0 1 2 3 4 --out results/all_flows
 python main.py --data data/flowFeatures.csv --seeds 0 1 2 3 4 --out results/tcp --tcp-only
 python main.py --data data/flowFeatures.csv --seeds 0 1 2 3 4 --out results/tcp_new_campaigns --tcp-only --folds 3
+python cross_dataset.py --data data/flowFeatures.csv
 
 python -m pytest
 ```
 
-`python main.py --help` lists the options. Each run writes `metrics.json`, the training curves, the confusion matrix and the weights.
+`--help` lists the options of each program.
 
-## Method
+## Method, part 1
+
+1. **Logs.** The [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-malware) publishes captures of machines infected on purpose, of clean machines, and of
+   machines used normally then infected. `collect.py` downloads the beginning of their [Zeek](https://zeek.org) connection logs, never the malware.
+2. **Labels**, inferred from the situation:
+
+   | Example | Label |
+   |---|---|
+   | Clean machine | benign |
+   | Infected machine → Microsoft, Mozilla, certificate authorities… | benign |
+   | Infected machine → server whose name is not among the 100,000 most popular sites ([Tranco](https://tranco-list.eu)) | malicious |
+   | Infected machine → other popular site | left out: it could be either |
+   | Everyday computer, server first contacted before the infection | benign, not used to choose the model |
+
+3. **One hour.** Only the first hour after the first contact is used, only if the recording covers it entirely, and only TCP pairs that exchanged data both ways.
+4. **Two views of a pair** (`utils/behaviour.py`): the sequence of connections (at most 60, 8 numbers each), and 45 features of the hour: rhythm of the visits, volumes, share of
+   unanswered connections, how similar the connections are… No address, name or date is given to the model.
+5. **Hybrid network** (`models/hybrid_model.py`): the LSTM + Switch Transformer of part 2 reads the sequence, a small layer reads the 45 features, and both are joined before the decision. Its
+   probability is averaged with that of gradient boosting.
+6. **Test set.** One campaign in three was drawn before any training; `dataset/test_captures.txt` lists the captures. It was scored twice: once with a first
+   version, whose weakness on infected machines led to adding their harmless traffic to training, and once with the final one. The everyday computers were scored for the first time with the final
+   version; adding them to training was decided after seeing that result, and that experiment
+   scores the test set again.
+
+## Method, part 2
 
 1. **Features.** [CICFlowMeter](https://github.com/ahlashkari/CICFlowMeter) computes statistics of each flow: packet sizes, times between packets, flags… Addresses, ports
    and timestamps are not given to the model, so it cannot memorise hosts.
@@ -102,6 +209,7 @@ python -m pytest
 
 | Path | Content |
 |---|---|
+| `collect.py`, `campaigns.py`, `cross_dataset.py` | Part 1: build the dataset, compare the models, test on the dataset of part 2 |
 | `main.py` | Command line: split, augment, train, test, report |
 | `train.py` | Training loop, early stopping, metrics |
 | `baselines.py` | From "always APT" to a random forest, on the same splits |
@@ -111,10 +219,20 @@ python -m pytest
 
 ## Data
 
-[Stratosphere Laboratory malware captures](https://www.stratosphereips.org/datasets-malware), converted with CICFlowMeter. To use your own capture, produce a CSV with the columns of
-`sample/sample_data.csv`; `Label` is `APT` or `BENIGN`.
+- **Part 1**: `dataset/campaigns.npz` contains the computed features, the labels, the capture names and the malicious servers' addresses, no raw traffic. Source: Garcia, Sebastian. *Malware Capture Facility Project*,
+  https://stratosphereips.org. List of popular sites: [Tranco](https://tranco-list.eu).
+- **Part 2**: also from the Stratosphere Laboratory, converted with CICFlowMeter. To use your own capture, produce a CSV with the columns of `sample/sample_data.csv`; `Label` is `APT` or `BENIGN`.
 
 ## Limits
+
+Part 1:
+
+- Labels are inferred, nobody checked them one by one. A harmless but little-known site visited by an infected machine counts as malicious.
+- Too many false alarms for real use, see the results. Everyday computers are only 6 captures, and the malware they receive later is not evaluated.
+- Most captures date from 2013 to 2018. More recent malware may behave differently.
+- TCP only, and only servers that answered: malware that uses DNS or UDP is not covered.
+
+Part 2:
 
 - Few independent examples: the 241 APT pairs form 14 groups of linked attacks, one of which has 131 pairs, and 94 % of the benign TCP pairs come
   from 3 machines. Test 3 is therefore a rough estimate, and more campaigns would be needed for a precise one.

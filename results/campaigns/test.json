@@ -1,0 +1,114 @@
+{
+  "connections_only": {
+    "precision": 0.2884,
+    "recall": 0.2759,
+    "f1": 0.282,
+    "average_precision": 0.3331,
+    "false_alarms_normal_machines": 0.3685,
+    "false_alarms_background": 0.252,
+    "auc_same_machines": 0.5455,
+    "infected_captures_found": 0.7111,
+    "false_alarms_real_users": 0.2617,
+    "f1_std": 0.0,
+    "f1_interval": [
+      0.123,
+      0.484
+    ]
+  },
+  "random_forest": {
+    "precision": 0.8532,
+    "recall": 0.9631,
+    "f1": 0.9048,
+    "average_precision": 0.9467,
+    "false_alarms_normal_machines": 0.0436,
+    "false_alarms_background": 0.5092,
+    "auc_same_machines": 0.8719,
+    "infected_captures_found": 0.9185,
+    "false_alarms_real_users": 0.326,
+    "f1_std": 0.0013,
+    "f1_interval": [
+      0.781,
+      0.953
+    ]
+  },
+  "boosting": {
+    "precision": 0.8729,
+    "recall": 0.9622,
+    "f1": 0.9154,
+    "average_precision": 0.9634,
+    "false_alarms_normal_machines": 0.0357,
+    "false_alarms_background": 0.4409,
+    "auc_same_machines": 0.8827,
+    "infected_captures_found": 0.9778,
+    "false_alarms_real_users": 0.3883,
+    "f1_std": 0.0,
+    "f1_interval": [
+      0.805,
+      0.959
+    ]
+  },
+  "lstm_switch": {
+    "precision": 0.8819,
+    "recall": 0.8571,
+    "f1": 0.8692,
+    "average_precision": 0.9475,
+    "false_alarms_normal_machines": 0.0287,
+    "false_alarms_background": 0.3675,
+    "auc_same_machines": 0.8559,
+    "infected_captures_found": 0.8889,
+    "false_alarms_real_users": 0.4013,
+    "f1_std": 0.0087,
+    "f1_interval": [
+      0.668,
+      0.929
+    ]
+  },
+  "hybrid": {
+    "precision": 0.8783,
+    "recall": 0.9029,
+    "f1": 0.8902,
+    "average_precision": 0.949,
+    "false_alarms_normal_machines": 0.0333,
+    "false_alarms_background": 0.3806,
+    "auc_same_machines": 0.8608,
+    "infected_captures_found": 0.9037,
+    "false_alarms_real_users": 0.4247,
+    "f1_std": 0.0144,
+    "f1_interval": [
+      0.757,
+      0.95
+    ]
+  },
+  "boosting + hybrid": {
+    "precision": 0.8783,
+    "recall": 0.937,
+    "f1": 0.9067,
+    "average_precision": 0.9618,
+    "false_alarms_normal_machines": 0.0317,
+    "false_alarms_background": 0.4226,
+    "auc_same_machines": 0.8819,
+    "infected_captures_found": 0.9259,
+    "false_alarms_real_users": 0.4001,
+    "f1_std": 0.0068,
+    "f1_interval": [
+      0.802,
+      0.958
+    ],
+    "f1_advantage_over_lstm_switch": [
+      0.011,
+      0.186
+    ],
+    "f1_advantage_over_random_forest": [
+      -0.002,
+      0.033
+    ],
+    "false_alarms_by_user": {
+      "CTU-Mixed-Capture-1": 0.5975,
+      "CTU-Mixed-Capture-2": 0.4915,
+      "CTU-Mixed-Capture-3": 0.3571,
+      "CTU-Mixed-Capture-5": 0.5744,
+      "CTU-Mixed-Capture-9-1": 0.3204,
+      "CTU-Mixed-Capture-9-2": 0.2805
+    }
+  }
+}

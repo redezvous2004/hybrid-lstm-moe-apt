@@ -1,0 +1,235 @@
+"""Compare detectors on the campaigns of dataset/campaigns.npz (built by collect.py).
+
+    python campaigns.py validate     # 5-fold cross-validation by campaign inside the training set: used to choose the model
+    python campaigns.py curve        # same, with fewer malware campaigns in the training set
+    python campaigns.py test         # train on the training set, score the test campaigns and the real users
+    python campaigns.py users        # same, but the training set also has the traffic of the other real users
+"""
+import argparse
+import copy
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn as nn
+from joblib import Parallel, delayed
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score, f1_score, precision_score, roc_auc_score
+from sklearn.model_selection import StratifiedGroupKFold
+
+from models.ensemble_model import ELModel
+from models.hybrid_model import HybridModel
+
+DATASET = Path(__file__).parent / 'dataset' / 'campaigns.npz'
+MODELS = ['connections_only', 'random_forest', 'boosting', 'lstm_switch', 'hybrid']
+FINAL = 'boosting + hybrid'
+BACKGROUND_WEIGHT = 4  # normal traffic of infected machines is rare but says most about what is malicious: repeat it in training
+
+
+def load(path=DATASET):
+    with np.load(path) as file:
+        data = {name: file[name] for name in file.files}
+    data['sequences'] = data['sequences'].astype(np.float32)
+    data['lengths'] = data['lengths'].astype(np.int64)
+    data['labels'] = (data['kind'] == 'malicious').astype(int)
+    return data
+
+
+def train_network(name, data, train, score, seed=0, epochs=25, patience=5):
+    """Fit on `train`, with one sixth of its campaigns to choose the epoch; return the malicious probability of the pairs `score`."""
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    labels, sequences, lengths, features = (data[k] for k in ('labels', 'sequences', 'lengths', 'features'))
+    splitter = StratifiedGroupKFold(6, shuffle=True, random_state=seed)
+    fit, valid = next(splitter.split(train, labels[train], data['campaign'][train]))
+    fit, valid = train[fit], train[valid]
+
+    # Scaling is learned from the fitted pairs only; padding stays at zero
+    real = np.arange(sequences.shape[1])[None] < lengths[:, None]
+    flows = sequences[fit][real[fit]]
+    sequences = torch.tensor((sequences - flows.mean(0)) / (flows.std(0) + 1e-6) * real[..., None], dtype=torch.float32)
+    mean, deviation = features[fit].mean(0), features[fit].std(0) + 1e-6
+    features = torch.tensor(np.clip((features - mean) / deviation, -5, 5), dtype=torch.float32)
+    lengths, targets = torch.tensor(lengths), torch.tensor(labels, dtype=torch.float32)
+
+    hybrid = name == 'hybrid'
+    model = HybridModel(sequences.shape[2], features.shape[1]) if hybrid else ELModel(sequences.shape[2], 64)
+
+    def forward(rows):
+        return model(sequences[rows], lengths[rows], *([features[rows]] if hybrid else [])).view(-1)
+
+    @torch.no_grad()
+    def predict(rows):
+        model.eval()
+        return np.concatenate([torch.sigmoid(forward(batch)).numpy() for batch in torch.tensor(rows).split(256)])
+
+    weight = (labels[fit] == 0).sum() / (labels[fit] == 1).sum()
+    criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weight, dtype=torch.float32))
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
+    best, best_state, waited = -1.0, None, 0
+    for _ in range(epochs):
+        model.train()
+        for rows in torch.tensor(np.random.permutation(fit)).split(64):
+            optimizer.zero_grad()
+            (criterion(forward(rows), targets[rows]) + 0.01 * model.aux_loss).backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+        value = average_precision_score(labels[valid], predict(valid))
+        if value > best:
+            best, best_state, waited = value, copy.deepcopy(model.state_dict()), 0
+        else:
+            waited += 1
+            if waited == patience:
+                break
+    model.load_state_dict(best_state)
+    return predict(score)
+
+
+def train_and_score(name, data, train, score, seed=0):
+    torch.set_num_threads(2)
+    background = train[data['kind'][train] == 'background']
+    train = np.concatenate([train, *[background] * (BACKGROUND_WEIGHT - 1)])
+    if name in ('lstm_switch', 'hybrid'):
+        return train_network(name, data, train, score, seed)
+    features = data['features']
+    if name == 'connections_only':
+        features = features[:, data['feature_names'] == 'connections']
+    model = {'connections_only': LogisticRegression(class_weight='balanced'),
+             'random_forest': RandomForestClassifier(300, class_weight='balanced', min_samples_leaf=2, random_state=seed),
+             'boosting': HistGradientBoostingClassifier(class_weight='balanced', max_iter=200, learning_rate=0.05, min_samples_leaf=20,
+                                                        l2_regularization=1, random_state=seed)}[name]
+    return model.fit(features[train], data['labels'][train]).predict_proba(features[score])[:, 1]
+
+
+def add_final(predictions):
+    return {**predictions, FINAL: (predictions['boosting'] + predictions['hybrid']) / 2}
+
+
+def report(data, rows, p):
+    """`p`: probabilities of the pairs `rows`. False alarms are given per source, because an average would hide the difficult one."""
+    labels, kind = data['labels'][rows], data['kind'][rows]
+    same_machines = kind != 'benign'
+    found = pd.Series(p[labels == 1] > 0.5).groupby(data['capture'][rows][labels == 1]).any()
+    return {'precision': precision_score(labels, p > 0.5), 'recall': (p[labels == 1] > 0.5).mean(), 'f1': f1_score(labels, p > 0.5),
+            'average_precision': average_precision_score(labels, p), 'false_alarms_normal_machines': (p[kind == 'benign'] > 0.5).mean(),
+            'false_alarms_background': (p[kind == 'background'] > 0.5).mean(),
+            'auc_same_machines': roc_auc_score(labels[same_machines], p[same_machines]), 'infected_captures_found': found.mean()}
+
+
+def folds(data):
+    rows = np.flatnonzero(data['split'] == 'train')
+    splitter = StratifiedGroupKFold(5, shuffle=True, random_state=0)
+    return rows, [(rows[a], rows[b]) for a, b in splitter.split(rows, data['labels'][rows], data['campaign'][rows])]
+
+
+def validate(data, jobs, names=MODELS):
+    rows, parts = folds(data)
+    tasks = [(name, train, score) for name in names for train, score in parts]
+    results = Parallel(jobs)(delayed(train_and_score)(name, data, train, score) for name, train, score in tasks)
+    predictions = {name: np.zeros(len(data['labels'])) for name in names}
+    for (name, _, score), p in zip(tasks, results):
+        predictions[name][score] = p
+    return {name: report(data, rows, p[rows]) for name, p in add_final(predictions).items()}
+
+
+def curve(data, jobs, sizes=(3, 6, 12, 24, 48), repeats=4):
+    """Boosting only, because it is fast. Benign and background traffic stay; only the number of malware campaigns changes."""
+    rows, parts = folds(data)
+
+    def task(size, repeat, fold):
+        train, score = parts[fold]
+        malicious = data['labels'][train] == 1
+        campaigns = np.unique(data['campaign'][train][malicious])
+        chosen = np.random.default_rng(100 * repeat + fold).permutation(campaigns)[:size]
+        train = train[~malicious | np.isin(data['campaign'][train], chosen)]
+        return train_and_score('boosting', data, train, score, repeat)
+
+    tasks = [(size, repeat, fold) for size in sizes for repeat in range(repeats) for fold in range(len(parts))]
+    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
+    summary = {}
+    for size in sizes:
+        runs = []
+        for repeat in range(repeats):
+            p = np.zeros(len(data['labels']))
+            for fold, (_, score) in enumerate(parts):
+                p[score] = results[size, repeat, fold]
+            runs.append(report(data, rows, p[rows]))
+        table = pd.DataFrame(runs)
+        summary[size] = {**table.mean(), 'f1_std': table.f1.std(ddof=0)}
+    return summary
+
+
+def interval(data, rows, a, b=None, draws=1000):
+    """95 % interval of the F1 of `a` (or of its advantage over `b`), drawing whole campaigns: pairs of one campaign are not independent."""
+    labels, campaign = data['labels'][rows], data['campaign'][rows]
+    groups = [np.flatnonzero(campaign == name) for name in np.unique(campaign)]
+    kinds = [[g for g in groups if labels[g].any()], [g for g in groups if not labels[g].any()]]
+    random, values = np.random.default_rng(0), []
+    for _ in range(draws):
+        i = np.concatenate([g[j] for g in kinds for j in random.integers(len(g), size=len(g))])
+        value = f1_score(labels[i], a[i] > 0.5)
+        values.append(value if b is None else value - f1_score(labels[i], b[i] > 0.5))
+    return [round(float(v), 3) for v in np.quantile(values, [0.025, 0.975])]
+
+
+def test(data, jobs, seeds=(0, 1, 2)):
+    train, rows, users = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
+    score = np.concatenate([rows, users])
+    tasks = [(name, seed) for name in MODELS for seed in seeds]
+    results = dict(zip(tasks, Parallel(jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
+    runs = [add_final({name: results[name, seed] for name in MODELS}) for seed in seeds]
+    summary = {}
+    for name in runs[0]:
+        table = pd.DataFrame([{**report(data, rows, run[name][:len(rows)]), 'false_alarms_real_users': (run[name][len(rows):] > 0.5).mean()}
+                              for run in runs])
+        summary[name] = {**table.mean(), 'f1_std': table.f1.std(ddof=0), 'f1_interval': interval(data, rows, runs[0][name][:len(rows)])}
+    for other in ('lstm_switch', 'random_forest'):
+        summary[FINAL][f'f1_advantage_over_{other}'] = interval(data, rows, runs[0][FINAL][:len(rows)], runs[0][other][:len(rows)])
+    alarms = pd.Series(runs[0][FINAL][len(rows):] > 0.5).groupby(data['capture'][users]).mean()
+    summary[FINAL]['false_alarms_by_user'] = alarms.round(4).to_dict()
+    return summary
+
+
+def users(data, jobs):
+    """Each real user in turn is kept out of training; the normal traffic of the others is added to the training set."""
+    train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
+    groups = np.unique(data['campaign'][people])  # two captures of the same person are kept out together
+    tasks = [(name, group) for name in MODELS for group in groups]
+
+    def task(name, group):
+        out = data['campaign'][people] == group
+        return train_and_score(name, data, np.concatenate([train, people[~out]]), np.concatenate([rows, people[out]]))
+
+    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
+    runs = {group: add_final({name: results[name, group] for name in MODELS}) for group in groups}
+    summary = {}
+    for name in [*MODELS, FINAL]:
+        alarms = np.zeros(len(people))
+        for group in groups:
+            alarms[data['campaign'][people] == group] = runs[group][name][len(rows):] > 0.5
+        table = pd.DataFrame([report(data, rows, runs[group][name][:len(rows)]) for group in groups])
+        summary[name] = {**table.mean(), 'false_alarms_real_users': alarms.mean(),
+                         'false_alarms_by_user': pd.Series(alarms).groupby(data['capture'][people]).mean().round(4).to_dict()}
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('step', choices=['validate', 'curve', 'test', 'users'])
+    parser.add_argument('--jobs', type=int, default=4, help='models trained at the same time, 2 threads each')
+    parser.add_argument('--out', type=Path, default=Path('results/campaigns'))
+    args = parser.parse_args()
+    summary = {'validate': validate, 'curve': curve, 'test': test, 'users': users}[args.step](load(), args.jobs)
+    args.out.mkdir(parents=True, exist_ok=True)
+    rounded = {str(name): {k: round(float(v), 4) if np.isscalar(v) else v for k, v in values.items()} for name, values in summary.items()}
+    (args.out / f'{args.step}.json').write_text(json.dumps(rounded, indent=2) + '\n', encoding='utf-8')
+    table = pd.DataFrame(rounded).T
+    print(table[[c for c in table if not isinstance(table[c].dropna().iloc[0], (list, dict))]].astype(float).round(3).to_string())
+    print({k: v for k, v in rounded.get(FINAL, {}).items() if isinstance(v, (list, dict))})
+
+
+if __name__ == '__main__':
+    main()
