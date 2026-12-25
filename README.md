@@ -1,4 +1,4 @@
-# LA-LST: detecting malware traffic with an LSTM and a Switch Transformer
+# LA-LST: detecting malware traffic with transformers
 
 Finds the traffic that malware sends to its servers, from connection logs only: how often two machines talk, how much and at what rhythm, never the content.
 
@@ -8,32 +8,49 @@ The project has two parts:
 |---|---|---|
 | Data | 229 public captures, 93 malware campaigns, included in `dataset/` | 1 dataset, 14 groups of linked attacks, not included |
 | One example | what a machine and a server did during **one hour** | up to 100 flows between two addresses |
-| Model | hybrid network + gradient boosting | LSTM + Switch Transformer, GAN |
+| Model | LA-LST 2, a transformer, compared with gradient boosting | LSTM + Switch Transformer, GAN |
 | Code | `collect.py`, `campaigns.py`, `cross_dataset.py` | `main.py` |
 
 A *campaign* is a set of captures of the same malware, or that contact the same malicious server.
 
 ## Results
 
-**Short version.** On 30 malware campaigns never seen in training, F1 is **0.91** (0.87 with the original network). But on computers in everyday use, the same model
-raises a false alarm for **40 %** of the servers they contact, against 3 % on the laboratory's clean machines. Training on other everyday computers lowers this to
-**17 %**. That is still far too many for real use: this is a study, not a product.
+**Short version.** LA-LST 2, a transformer designed for this data, clearly improves on the original LA-LST: F1 0.896 against 0.869 on 30 malware campaigns never seen in training.
+**It does not beat gradient boosting** (0.917), although it did in cross-validation. On computers in everyday use every model raises far too many false alarms:
+at best 12.8 % of the servers they contact. This is a study, not a product.
 
 ### Part 1: many campaigns
 
 **Why.** In part 2 counting flows was as good as the neural network. One reason: infected machines had been recorded for weeks (median 386 hours per pair) and normal
 ones for minutes (0.1 hour), so the *length of the recording* gave the answer away. Here every pair is observed for exactly one hour, and counting connections alone falls to an F1 of 0.28.
 
-**Choosing the model.** 5-fold cross-validation on the training campaigns; a campaign is never on both sides:
+**LA-LST 2** (`models/connection_transformer.py`). Half of the pairs have 3 connections or fewer, too short for an LSTM to be useful.
+
+```
+connections (at most 60) -> values cut into bins -> tokens + [CLS] -> transformer ─┐
+                                                                                   ├─> 16 small classifiers sharing their weights -> mean
+45 behaviour features    -> values cut into bins -> one small vector per feature ──┘
+```
+
+- **Bins**: a plain network treats 517 and 520 bytes as almost equal. Cutting each value into ranges lets it react to a precise size, as decision trees do.
+- **Against learning the campaigns by heart**: half of the connections are hidden during training, the network must guess the behaviour of the whole hour from the visible ones,
+  and examples are blended two by two.
+
+**Choosing the model.** 5-fold cross-validation on the training campaigns, a campaign never on both sides, repeated with 3 different divisions:
 
 | Validation | F1 | Average precision | False alarms, clean machines | False alarms, infected machines |
 |---|---|---|---|---|
-| Number of connections only | 0.465 | 0.462 | 41.9 % | 15.2 % |
-| Random forest | 0.824 | 0.928 | 4.8 % | 18.6 % |
-| Gradient boosting | 0.849 | 0.936 | 3.6 % | 25.7 % |
-| LSTM + Switch Transformer (model of part 2) | 0.808 | 0.931 | 2.7 % | 15.2 % |
-| Hybrid network | 0.835 | 0.938 | 4.0 % | 19.1 % |
-| **Boosting + hybrid (average)** | **0.858** | **0.945** | 3.3 % | 19.3 % |
+| Number of connections only | 0.465 | 0.464 | 41.9 % | 15.2 % |
+| Random forest | 0.828 | 0.930 | 4.7 % | 18.6 % |
+| Gradient boosting | 0.857 | 0.937 | 3.3 % | 24.6 % |
+| LA-LST (model of part 2, without GAN) | 0.804 | 0.923 | 3.8 % | 16.2 % |
+| **LA-LST 2** | 0.869 | 0.941 | 3.0 % | 28.9 % |
+
+LA-LST 2 is ahead of boosting in each of the 3 divisions, in F1 and in average precision. About 60 variants were compared this way, which makes its score optimistic. What the variants showed:
+
+- Adding an LSTM and the Switch mixture of experts of the original model changed nothing measurable: F1 0.872 with or without them.
+- A larger transformer was not better (F1 0.867 against 0.870).
+- Boosting was tuned too: the best of 15 settings is used.
 
 "Infected machines" are their harmless connections, to Microsoft, Mozilla, certificate authorities… They matter: without such examples in training, a model learns to recognise
 *the laboratory's infected computer* instead of the malware. In a first version it flagged 74 % of this harmless traffic.
@@ -42,40 +59,54 @@ ones for minutes (0.1 hour), so the *length of the recording* gave the answer aw
 
 | Test | Precision | Recall | F1 | Average precision | False alarms, clean machines | False alarms, infected machines | False alarms, everyday computers |
 |---|---|---|---|---|---|---|---|
-| Number of connections only | 0.288 | 0.276 | 0.282 | 0.333 | 36.8 % | 25.2 % | 26.2 % |
+| Number of connections only | 0.288 | 0.276 | 0.282 | 0.333 | 36.9 % | 25.2 % | 26.2 % |
 | Random forest | 0.853 | 0.963 | 0.905 | 0.947 | 4.4 % | 50.9 % | 32.6 % |
-| Gradient boosting | 0.873 | 0.962 | 0.915 | 0.963 | 3.6 % | 44.1 % | 38.8 % |
-| LSTM + Switch Transformer | 0.882 | 0.857 | 0.869 | 0.948 | 2.9 % | 36.8 % | 40.1 % |
-| Hybrid network | 0.878 | 0.903 | 0.890 | 0.949 | 3.3 % | 38.1 % | 42.5 % |
-| **Boosting + hybrid** | 0.878 | 0.937 | **0.907** | 0.962 | 3.2 % | 42.3 % | 40.0 % |
+| Gradient boosting | 0.873 | 0.965 | 0.917 | 0.964 | 3.4 % | 46.2 % | 36.5 % |
+| LA-LST (model of part 2, without GAN) | 0.882 | 0.857 | 0.869 | 0.948 | 2.9 % | 36.8 % | 40.1 % |
+| **LA-LST 2** | 0.864 | 0.931 | 0.896 | 0.951 | 3.5 % | 48.0 % | 48.7 % |
 
-- **Better than the original network**: +0.01 to +0.19 F1 (95 % interval, drawing whole campaigns at random).
-- **Not better than simpler models.** Boosting alone does as well, and the advantage over a random forest is not significant (−0.002 to +0.033).
-- **The F1 hides the main weakness.** Its benign examples are mostly the laboratory's clean machines, which are easy. The two last columns show the difficult ones.
-- The F1 is uncertain: its 95 % interval is 0.80 to 0.96, because 30 campaigns are few.
+F1 advantage of LA-LST 2, 95 % interval (drawing whole campaigns at random):
+
+| Over | Interval | |
+|---|---|---|
+| LA-LST | +0.006 to +0.170 | better |
+| Random forest | −0.014 to +0.027 | no clear difference |
+| Gradient boosting | −0.029 to +0.009 | no clear difference, boosting ahead |
+
+The F1 hides the main weakness: its benign examples are mostly the laboratory's clean machines, which are easy. The two last columns show the difficult ones.
 
 **Adding everyday computers to the training set.** Each one is tested by a model trained with the others, never with itself:
 
-| | False alarms, everyday computers: before → after | F1 on the test campaigns: before → after |
-|---|---|---|
-| Random forest | 32.6 % → **12.8 %** | 0.905 → 0.876 |
-| Gradient boosting | 38.8 % → 16.4 % | 0.915 → 0.876 |
-| LSTM + Switch Transformer | 40.1 % → 20.8 % | 0.869 → 0.864 |
-| Hybrid network | 42.5 % → 20.0 % | 0.890 → 0.877 |
-| **Boosting + hybrid** | 40.0 % → 17.0 % | 0.907 → **0.896** |
+| | False alarms, everyday computers: before → after | F1 on the test campaigns: before → after | Average precision after |
+|---|---|---|---|
+| Random forest | 32.6 % → 12.8 % | 0.905 → 0.876 | 0.942 |
+| Gradient boosting | 36.5 % → 16.0 % | 0.917 → 0.888 | 0.953 |
+| LA-LST (model of part 2, without GAN) | 40.1 % → 20.8 % | 0.869 → 0.864 | 0.922 |
+| **LA-LST 2** | 48.7 % → 12.8 % | 0.896 → 0.873 | 0.933 |
 
-From one computer to another it varies from 10 % to 37 %. The variety of *normal* traffic is what the model lacks most.
+LA-LST 2 gains the most: with a random forest it has the fewest false alarms, but it finds fewer malicious servers than boosting. From one everyday computer to another its rate goes from 7 % to 23 %.
+The variety of *normal* traffic is what the models lack most.
 
 **Does more data help?** Yes. Boosting, validation, 4 random draws of campaigns:
 
 | Malware campaigns in training | 3 | 6 | 12 | 24 | 48 |
 |---|---|---|---|---|---|
-| F1 | 0.17 | 0.31 | 0.56 | 0.73 | 0.84 |
-| Recall | 0.10 | 0.19 | 0.40 | 0.61 | 0.78 |
+| F1 | 0.18 | 0.30 | 0.55 | 0.74 | 0.85 |
+| Recall | 0.11 | 0.18 | 0.39 | 0.61 | 0.78 |
 
 **Another dataset.** Trained on part 1 without the campaigns that contact a server of part 2 (81 campaigns left), tested on part 2 (1,029 pairs, 152 malicious), whose
-flows were measured by another tool: the final model finds **99 %** of the malicious pairs, with a precision of 0.63 and an average precision of 0.925. The threshold
-does not transfer (too many alarms), the ranking does.
+flows were measured by another tool:
+
+| | Precision | Recall | F1 | Average precision |
+|---|---|---|---|---|
+| Random forest | 0.614 | 0.943 | 0.743 | 0.883 |
+| Gradient boosting | 0.561 | 0.963 | 0.709 | 0.873 |
+| LA-LST (model of part 2, without GAN) | 0.554 | 0.978 | 0.706 | 0.844 |
+| **LA-LST 2** | 0.574 | 0.950 | 0.715 | 0.772 |
+
+All of them find about 95 % of the malicious pairs with too many false alarms. LA-LST 2 ranks the pairs less well than the others here.
+
+An earlier version of this repository averaged boosting with a hybrid of the LSTM and the behaviour features: F1 0.907 on the test campaigns and 0.770 on this other dataset (commit `f731c81`).
 
 ### Part 2: original experiment
 
@@ -144,7 +175,7 @@ The full dataset is too large for this repository. The 1,000 flows of `sample/` 
 ```bash
 pip install -r requirements.txt
 
-# Part 1. The dataset is in the repository; 2 to 10 minutes each on a CPU
+# Part 1. The dataset is in the repository; 10 to 30 minutes each on a CPU
 python campaigns.py validate
 python campaigns.py test
 python campaigns.py users
@@ -184,12 +215,10 @@ python -m pytest
 3. **One hour.** Only the first hour after the first contact is used, only if the recording covers it entirely, and only TCP pairs that exchanged data both ways.
 4. **Two views of a pair** (`utils/behaviour.py`): the sequence of connections (at most 60, 8 numbers each), and 45 features of the hour: rhythm of the visits, volumes, share of
    unanswered connections, how similar the connections are… No address, name or date is given to the model.
-5. **Hybrid network** (`models/hybrid_model.py`): the LSTM + Switch Transformer of part 2 reads the sequence, a small layer reads the 45 features, and both are joined before the decision. Its
-   probability is averaged with that of gradient boosting.
-6. **Test set.** One campaign in three was drawn before any training; `dataset/test_captures.txt` lists the captures. It was scored twice: once with a first
-   version, whose weakness on infected machines led to adding their harmless traffic to training, and once with the final one. The everyday computers were scored for the first time with the final
-   version; adding them to training was decided after seeing that result, and that experiment
-   scores the test set again.
+5. **LA-LST 2** reads both, as described above. It is trained for 25 epochs on all the training pairs; both classes, and the rare harmless traffic of infected machines, are given more weight.
+6. **Test set.** One campaign in three was drawn before any training; `dataset/test_captures.txt` lists the captures. It was not used to design LA-LST 2, which was scored on it once,
+   after its design was fixed. The test set itself is not new: two earlier versions of the project had been scored on it, and so had boosting. Adding the everyday computers to training was decided
+   after a first look at their false alarms.
 
 ## Method, part 2
 
