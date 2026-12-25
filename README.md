@@ -1,134 +1,91 @@
-# LA-LST: LSTM + Switch Transformer for APT Attack Detection
+# LA-LST: LSTM + Switch Transformer for APT detection
 
-> A deep learning pipeline that detects **Advanced Persistent Threat (APT)** activities in network traffic by combining flow-based features, GAN-based data augmentation, and an ensemble of LSTM and Switch Transformer (Mixture-of-Experts).
-
----
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Dataset](#dataset)
-3. [Project Structure](#project-structure)
-4. [Installation](#installation)
-5. [Usage](#usage)
-6. [Model Components](#model-components)
-7. [References](#references)
-
----
-
-## Overview
-
-APT (Advanced Persistent Threat) attacks are stealthy, long-term intrusions that are notoriously hard to detect because they blend into normal traffic. This project tackles the problem with a three-stage pipeline:
-
-1. **Feature extraction** from raw `.pcap` files using **CICFlowMeter** (84 statistical flow features).
-2. **GAN-based augmentation** to synthesize APT sequences and rebalance the dataset (real-world APT traffic is rare).
-3. **An ensemble classifier** (`ELModel`) that couples an **LSTM** for temporal dynamics with a **Switch Transformer** (Mixture-of-Experts) for contextual pattern recognition over flow sequences grouped by IP pair.
-
-The classifier outputs a binary label — `APT` vs. `BENIGN`.
-
----
-
-## Dataset
-
-- **Source:** [Stratosphere Laboratory Malware Datasets](https://www.stratosphereips.org/datasets-malware)
-- **Features:** Extracted with [CICFlowMeter](https://github.com/ahlashkari/CICFlowMeter) — 84 statistical features per flow (packet sizes, IAT stats, flag counts, subflow info, etc.)
-- **Labels:** `APT` (malicious) vs. `BENIGN` (normal)
-- **Split:** 80/20 train/test via `GroupShuffleSplit`.
-
-A small sample is provided under `sample/sample_data.csv`.
-
----
-
-## Project Structure
+Detects **Advanced Persistent Threat (APT)** traffic. Network flows are grouped by pair of IP addresses, and a neural network (LSTM followed
+by a Switch Transformer with a mixture of experts) classifies the sequence of flows of each pair as `APT` or `BENIGN`.
 
 ```
-LA-LST/
-├── main.py # Entry point: load → preprocess → GAN → train → visualize
-├── train.py # Training loop, evaluate, train_epoch, history tracking
-├── README.md
-├── .gitignore
-│
-├── sample/
-│ └── sample_data.csv # Small example of the CSV format
-│
-├── models/
-│ ├── gan.py # Generator, Discriminator, train_gan()
-│ ├── switch_transformer.py # SwitchTransformer, SwitchMoELayer, Expert
-│ └── ensemble_model.py # ELModel (LSTM + Switch Transformer)
-│
-└── utils/
- ├── preprocess.py # Cleaning + group split + scaling
- ├── dataset.py # IPFlowDataset
- └── visualize.py # plot_confusion_matrix, plot_training_history
+flows (CICFlowMeter) → one sequence per IP pair → GAN adds APT sequences if they are the minority → LSTM → Switch Transformer → APT?
 ```
----
 
-## Installation
+## Results
 
-### Requirements
+### Full dataset
 
-- Python 3.9+
-- PyTorch (CUDA optional, auto-detected)
-- pandas, numpy, scikit-learn, matplotlib
+1,295,864 flows, 1,884 IP pairs, last epoch of the run saved in the [notebook](notebook_file/LA_LST.ipynb):
 
-```bash
-# Optional: virtual environment
-python -m venv .env
-source .env/bin/activate # Linux / macOS
-# .env\Scripts\activate # Windows
+| Test pairs | Accuracy | Precision | Recall | F1 |
+|---|---|---|---|---|
+| 377 (46 APT) | 0.995 | 0.958 | 1.000 | 0.979 |
 
-pip install torch pandas numpy scikit-learn matplotlib
-```
----
+**Read these numbers as optimistic.** They come from the first version of the pipeline, which had two problems that are now fixed:
+
+- When a pair had too many flows, the flows labelled APT were kept first, *also in the test set*. A real detector does not know those labels.
+- There was no validation set: the test score was displayed after every epoch.
+
+The full dataset is too large for this repository and the corrected pipeline has not been run on it yet, so there is no corrected number.
+
+### Sample dataset
+
+What can be reproduced from this repository: the 1,000 flows of `sample/`, 5 runs with different splits (49 test pairs each), mean ± standard deviation.
+
+| Model | Precision | Recall | F1 | Average precision |
+|---|---|---|---|---|
+| Number of flows only | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.640 ± 0.053 |
+| Logistic regression | 0.961 ± 0.033 | 0.982 ± 0.024 | 0.971 ± 0.018 | 0.957 ± 0.038 |
+| Random forest | 0.988 ± 0.014 | 0.977 ± 0.022 | 0.982 ± 0.015 | 0.998 ± 0.003 |
+| **LSTM + Switch Transformer** | 0.971 ± 0.031 | 0.953 ± 0.014 | 0.962 ± 0.019 | 0.991 ± 0.010 |
+
+This is a check that the pipeline works, not evidence about real traffic: the sample is tiny, and a pair counts as APT from 1 APT flow instead
+of 10. APT is the majority here, so the GAN is not used. The baselines are the useful part: on this sample **a random forest is as good as the
+neural network**. The network has to beat it on the full dataset to justify its cost.
 
 ## Usage
 
 ```bash
-python main.py
+pip install -r requirements.txt
+
+# the sample, about 2 minutes on a CPU
+python main.py --data sample/sample_data.csv --min-apt-flows 1 --max-flows 30 --seeds 0 1 2 3 4 --out results/sample
+
+# the full dataset
+python main.py --data data/flowFeatures.csv --out results/full
+
+python -m pytest
 ```
 
-This runs the full pipeline:
+`python main.py --help` lists the options. Each run writes `metrics.json`, the training curves, the confusion matrix and the weights.
 
-1. Load + preprocess data
-2. Build `IPFlowDataset` for train / test
-3. Train GAN on real APT sequences (~100 epochs)
-4. Generate synthetic APT to rebalance classes
-5. Train `ELModel` (default 10 epochs, with early stopping on precision)
-6. Plot confusion matrix and training history
+## Method
 
-GPU is auto-detected; falls back to CPU if unavailable.
+1. **Features.** [CICFlowMeter](https://github.com/ahlashkari/CICFlowMeter) computes statistics of each flow: packet sizes, times between packets, flags… Addresses, ports
+   and timestamps are not given to the model, so it cannot memorise hosts.
+2. **Sequences.** A→B and B→A belong to the same pair. A pair with more than 100 flows is reduced to 100 evenly spaced ones, without looking at the
+   labels. A pair is `APT` if it has at least 10 APT flows.
+3. **Split.** 64 % training, 16 % validation, 20 % test, by pair: a pair is never in two sets. Scaling is learned from the training pairs only.
+4. **Augmentation.** If APT pairs are the minority, a GAN trained on the APT training sequences generates more. Synthetic sequences copy the length
+   distribution of real ones; otherwise the classifier could recognise them by their length.
+5. **Model.** A linear layer, an LSTM, then a transformer layer whose feed-forward part is 4 experts with top-1 routing
+   ([Switch Transformers](https://arxiv.org/abs/2101.03961)). A balancing loss keeps all the experts in use. The output is averaged over the real flows.
+6. **Selection.** The epoch with the best validation F1 is kept. The test set is used once, at the end.
 
----
+| Path | Content |
+|---|---|
+| `main.py` | Command line: split, augment, train, test, report |
+| `train.py` | Training loop, early stopping, metrics |
+| `baselines.py` | Random forest, logistic regression, number of flows alone |
+| `models/` | Classifier, mixture of experts, GAN |
+| `utils/` | Cleaning, splitting, sequences, plots |
+| `tests/` | Among others: labels cannot influence the input, no pair in two sets, best epoch restored |
 
-## Model Components
+## Data
 
-### SwitchMoELayer (`models/switch_transformer.py`)
+[Stratosphere Laboratory malware captures](https://www.stratosphereips.org/datasets-malware), converted with CICFlowMeter. To use your own capture, produce a CSV with the columns of
+`sample/sample_data.csv`; `Label` is `APT` or `BENIGN`.
 
-Implements **top-1 expert routing** following the Switch Transformers paper (Fedus et al., 2021)
+## Limits
 
-### SwitchTransformer
+- Different pairs can still share a host or an attack campaign, so the test measures new *pairs*, not new *campaigns*. Holding out a whole
+  campaign would be the next, harder test.
+- The probability threshold (0.6) was chosen by hand. Average precision is reported because it does not depend on it.
 
-Standard pre-norm encoder block:
-
-```
-x → MultiheadAttention → residual + LayerNorm
- → SwitchMoELayer → residual + LayerNorm
-```
-
-### ELModel
-
-LSTM + Switch Transformer ensemble with masked mean pooling that divides by the **real sequence length** (not `max_flows`), correctly handling padded sequences.
-
----
-
-## References
-
-- CICFlowMeter: https://github.com/ahlashkari/CICFlowMeter
-- Stratosphere IPS datasets: https://www.stratosphereips.org/datasets-malware
-- Switch Transformers (Fedus et al., 2021): https://arxiv.org/abs/2101.03961
-
----
-
-## License
-
-This project is for research purposes. Please check the licenses of the source datasets and CICFlowMeter before any commercial use.
+For research purposes. Check the licences of the datasets and of CICFlowMeter before any commercial use.

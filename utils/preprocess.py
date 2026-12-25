@@ -1,37 +1,56 @@
+"""From a CICFlowMeter table to train / validation / test sequences, one sequence per pair of IP addresses."""
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
+from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import GroupShuffleSplit
 
-def preprocessing(df: pd.DataFrame):
-    df = df[df['FlowPkts/s'] != np.inf]
-    for col in df.columns:
-        if len(df[col].unique()) == 1:
-            df.drop(col, axis=1, inplace=True)
-    df = df.drop_duplicates()
+from utils.dataset import IPFlowDataset, group_by_pair
 
-    # Create sorted ip pairs
-    ip_pairs = [tuple(sorted([src_ip, dst_ip])) for src_ip, dst_ip in zip(df['SrcIP'], df['DstIP'])]
-    numerical_columns = [col for col in df.columns if col not in ['Label', 'SrcIP', 'DstIP'] and df[col].dtype in ['int64', 'float64']]
+# Identifiers and capture details. A model that sees them can memorise hosts instead of learning behaviour.
+IGNORED_COLUMNS = ['publicIP', 'FlowID', 'SrcPort', 'DstPort', 'Timestamp', 'Protocol', 'FlowDuration']
 
-    # Create data
-    X = df[numerical_columns]
-    y = df['Label']
 
-    # Group-based split: all flows from an IP pair go to the same set
-    pair_labels = [f"{p[0]}_{p[1]}" for p in ip_pairs]
-    gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    train_idx, test_idx = next(gss.split(X, y, groups=pair_labels))
+@dataclass
+class Splits:
+    train: IPFlowDataset
+    valid: IPFlowDataset
+    test: IPFlowDataset
+    feature_names: list
 
-    X_train = X.iloc[train_idx]
-    X_test = X.iloc[test_idx]
-    y_train = y.iloc[train_idx]
-    y_test = y.iloc[test_idx]
-    pairs_train = [ip_pairs[i] for i in train_idx]
-    pairs_test = [ip_pairs[i] for i in test_idx]
 
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
+def clean(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop the ignored columns, the rows with a missing or infinite value, and exact duplicates."""
+    df = df.drop(columns=[c for c in IGNORED_COLUMNS if c in df.columns])
+    return df.replace([np.inf, -np.inf], np.nan).dropna().drop_duplicates().reset_index(drop=True)
 
-    return X_train_scaled, X_test_scaled, y_train, y_test, pairs_train, pairs_test
+
+def make_splits(df: pd.DataFrame, max_flows=100, min_apt_flows=10, seed=42) -> Splits:
+    """Split 64 / 16 / 20 by IP pair, stratified by label.
+
+    A pair is never in two splits. Everything that is learned from data (constant columns, means, deviations) comes from the training
+    pairs only.
+    """
+    df = clean(df)
+    pairs, rows = group_by_pair(df['SrcIP'], df['DstIP'])
+    is_apt = (df['Label'] == 'APT').to_numpy()
+    labels = np.array([is_apt[r].sum() >= min_apt_flows for r in rows], dtype=int)
+    if min(np.bincount(labels, minlength=2)) < 5:
+        raise ValueError(f'{labels.sum()} APT pairs out of {len(labels)} with min_apt_flows={min_apt_flows}: at least 5 of each class '
+                         'are needed for a stratified split')
+
+    everything = np.arange(len(pairs))
+    rest, test = train_test_split(everything, test_size=0.20, stratify=labels, random_state=seed)
+    train, valid = train_test_split(rest, test_size=0.20, stratify=labels[rest], random_state=seed)
+
+    features = df.select_dtypes('number')
+    train_rows = np.concatenate([rows[i] for i in train])
+    kept = [c for c in features.columns if features[c].to_numpy()[train_rows].std() > 0]
+    values = features[kept].to_numpy(dtype=np.float64)
+    values = StandardScaler().fit(values[train_rows]).transform(values)
+
+    def subset(indices):
+        return IPFlowDataset([values[rows[i]] for i in indices], labels[indices], max_flows)
+
+    return Splits(subset(train), subset(valid), subset(test), kept)

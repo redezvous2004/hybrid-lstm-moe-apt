@@ -1,6 +1,8 @@
 import torch
 import torch.nn as nn
-from models.switch_transformer import SwitchTransformer;
+from models.switch_transformer import SwitchTransformer
+
+
 class ELModel(nn.Module):
     def __init__(self, input_size, hidden_size=128):
         super(ELModel, self).__init__()
@@ -32,7 +34,8 @@ class ELModel(nn.Module):
         )
         self.transformer = nn.TransformerEncoder(
             encoder_layer,
-            num_layers=1
+            num_layers=1,
+            enable_nested_tensor=False
         )
 
         # Classification head

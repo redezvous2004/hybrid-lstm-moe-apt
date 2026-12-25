@@ -1,0 +1,108 @@
+{
+  "settings": {
+    "data": "sample\\sample_data.csv",
+    "out": "results\\sample",
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "epochs": 30,
+    "gan_epochs": 100,
+    "no_gan": false,
+    "max_flows": 30,
+    "min_apt_flows": 1
+  },
+  "test": {
+    "number_of_flows_only": {
+      "accuracy": {
+        "mean": 0.3061,
+        "std": 0.0
+      },
+      "precision": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "recall": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "f1": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "average_precision": {
+        "mean": 0.6398,
+        "std": 0.0532
+      }
+    },
+    "logistic_regression": {
+      "accuracy": {
+        "mean": 0.9592,
+        "std": 0.0258
+      },
+      "precision": {
+        "mean": 0.9611,
+        "std": 0.0333
+      },
+      "recall": {
+        "mean": 0.9824,
+        "std": 0.0235
+      },
+      "f1": {
+        "mean": 0.9711,
+        "std": 0.0181
+      },
+      "average_precision": {
+        "mean": 0.9573,
+        "std": 0.0381
+      }
+    },
+    "random_forest": {
+      "accuracy": {
+        "mean": 0.9755,
+        "std": 0.02
+      },
+      "precision": {
+        "mean": 0.9882,
+        "std": 0.0144
+      },
+      "recall": {
+        "mean": 0.9765,
+        "std": 0.022
+      },
+      "f1": {
+        "mean": 0.9822,
+        "std": 0.0146
+      },
+      "average_precision": {
+        "mean": 0.9984,
+        "std": 0.0028
+      }
+    },
+    "lstm_switch_transformer": {
+      "accuracy": {
+        "mean": 0.9469,
+        "std": 0.0277
+      },
+      "precision": {
+        "mean": 0.9709,
+        "std": 0.0313
+      },
+      "recall": {
+        "mean": 0.9529,
+        "std": 0.0144
+      },
+      "f1": {
+        "mean": 0.9616,
+        "std": 0.0195
+      },
+      "average_precision": {
+        "mean": 0.9906,
+        "std": 0.0096
+      }
+    }
+  }
+}
