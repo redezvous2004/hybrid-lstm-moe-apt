@@ -8,3 +8,11 @@ __pycache__/
 *.bak
 .DS_Store
 Thumbs.db
+
+# outputs of main.py; results/sample is kept as the reference run
+results/*
+!results/sample/
+*.pt
+.pytest_cache/
+.ruff_cache/
+.venv/
