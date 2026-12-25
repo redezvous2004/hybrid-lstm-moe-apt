@@ -6,7 +6,7 @@ import torch
 import campaigns
 import collect
 import cross_dataset
-from models.hybrid_model import HybridModel
+from models.connection_transformer import Bins, ConnectionTransformer
 from utils.behaviour import MAX_CONNECTIONS, WINDOW, behaviour, describe_pairs, first_hour, sequence
 
 
@@ -79,15 +79,36 @@ def test_dataset_is_split_by_campaign():
         assert not set(data['campaign'][train]) & set(data['campaign'][score])
 
 
-def test_hybrid_uses_both_inputs_and_ignores_padding():
+def test_transformer_uses_both_inputs_and_ignores_padding():
     torch.manual_seed(0)
-    model = HybridModel(8, 5).eval()
-    x, features = torch.randn(1, 6, 8), torch.randn(1, 5)
-    base = model(x, torch.tensor([6]), features)
-    padded = torch.cat([x, torch.zeros(1, 10, 8)], dim=1)
-    assert torch.allclose(model(padded, torch.tensor([6]), features), base, atol=1e-5)
-    assert not torch.allclose(model(x + 1, torch.tensor([6]), features), base)
-    assert not torch.allclose(model(x, torch.tensor([6]), features + 1), base)
+    model = ConnectionTransformer(8, features=5, feature_bins=4).eval()
+    x, features = torch.randn(1, 6, 8), torch.randn(1, 5, 4)
+    base = model(x, torch.tensor([6]), features)[0]
+    padded = torch.cat([x, torch.randn(1, 10, 8)], dim=1)
+    assert base.shape == (1, 16)
+    assert torch.allclose(model(padded, torch.tensor([6]), features)[0], base, atol=1e-5)
+    assert not torch.allclose(model(x + 1, torch.tensor([6]), features)[0], base)
+    assert not torch.allclose(model(x, torch.tensor([6]), features + 1)[0], base)
+
+
+def test_bins_fill_up_to_the_value():
+    bins = Bins(np.arange(101.0)[:, None], 4)  # edges 0, 25, 50, 75, 100
+    assert bins(np.array([[60.0]]))[0, 0].tolist() == pytest.approx([1, 1, 0.4, 0])
+    assert np.isfinite(bins(np.array([[-1e9], [1e9]]))).all()
+    constant = Bins(np.zeros((10, 1)), 4)  # a column that never changes must not divide by zero
+    assert np.isfinite(constant(np.array([[0.0], [5.0]]))).all()
+
+
+def test_scored_pairs_do_not_influence_training():
+    data = campaigns.load()
+    train, score = campaigns.folds(data)[1][0]
+    train, score = train[::20], score[:50]
+    changed = {**data, 'labels': data['labels'].copy(), 'features': data['features'].copy(), 'sequences': data['sequences'].copy()}
+    changed['labels'][score[25:]] ^= 1
+    changed['features'][score[25:]] += 100
+    changed['sequences'][score[25:]] += 5
+    a, b = (campaigns.train_la_lst_2(d, train, score[:25], epochs=1) for d in (data, changed))
+    assert np.array_equal(a, b)
 
 
 @pytest.mark.parametrize('name', campaigns.MODELS)
@@ -97,9 +118,12 @@ def test_every_model_learns_an_easy_problem(name):
     data = {'labels': labels, 'kind': np.where(labels == 1, 'malicious', np.where(np.arange(180) % 4 == 0, 'background', 'benign')),
             'campaign': np.array([f'{label}-{i % 12}' for i, label in enumerate(labels)]), 'lengths': np.full(180, 5),
             'features': random.normal(size=(180, 3)) + labels[:, None] * 3, 'feature_names': np.array(['connections', 'a', 'b']),
-            'sequences': (random.normal(size=(180, 5, 8)) + labels[:, None, None] * 2).astype(np.float32)}
+            'sequences': np.abs(random.normal(size=(180, 5, 8)) + labels[:, None, None] * 2).astype(np.float32)}  # like the real ones, never negative
     train, score = np.arange(120), np.arange(120, 180)
-    p = campaigns.train_and_score(name, data, train, score)
+    if name == 'la_lst_2':  # small batches, otherwise 120 examples give only 25 training steps
+        p = campaigns.train_la_lst_2(data, train, score, batch_size=16)
+    else:
+        p = campaigns.train_and_score(name, data, train, score)
     assert ((p > 0.5) == labels[score]).mean() > 0.85
 
 
