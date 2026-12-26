@@ -141,6 +141,6 @@ Results are written to `results/`. On a CPU the Connection Transformer gives sli
 
 This repository started as an LSTM + Switch Transformer (mixture of experts) with GAN augmentation, on one CICFlowMeter dataset. On that dataset, counting flows did as well,
 because infected machines had been recorded for weeks and normal ones for minutes. Hence the one-hour pairs and the campaigns above. The original model and every
-intermediate study are kept in the tag [`v1-lstm-moe`](../../tree/v1-lstm-moe).
+intermediate study are kept in the history: [commit `185ccd0`](../../tree/185ccd04f8845a43b65f1a4c1250d93b30591af7).
 
 Data: Garcia, Sebastian. *Malware Capture Facility Project*, https://stratosphereips.org. For research purposes; check the licences of the datasets before any other use.
