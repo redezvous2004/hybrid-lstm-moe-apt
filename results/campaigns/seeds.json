@@ -1,0 +1,70 @@
+{
+  "boosting_x5": {
+    "validation_precision": 0.9201,
+    "validation_recall": 0.8039,
+    "validation_f1": 0.8581,
+    "validation_average_precision": 0.9376,
+    "validation_false_alarms_normal_machines": 0.0329,
+    "validation_false_alarms_background": 0.2386,
+    "validation_auc_same_machines": 0.8508,
+    "validation_infected_captures_found": 0.9583,
+    "test_precision": 0.8684,
+    "test_recall": 0.9608,
+    "test_f1": 0.9122,
+    "test_average_precision": 0.9646,
+    "test_false_alarms_normal_machines": 0.0349,
+    "test_false_alarms_background": 0.4803,
+    "test_auc_same_machines": 0.8871,
+    "test_infected_captures_found": 0.9556,
+    "test_false_alarms_real_users": 0.3645,
+    "chosen_before_test": 0.0
+  },
+  "A_la_lst_2_x5": {
+    "validation_precision": 0.9215,
+    "validation_recall": 0.8278,
+    "validation_f1": 0.8721,
+    "validation_average_precision": 0.9455,
+    "validation_false_alarms_normal_machines": 0.0283,
+    "validation_false_alarms_background": 0.2773,
+    "validation_auc_same_machines": 0.8442,
+    "validation_infected_captures_found": 0.9539,
+    "test_precision": 0.8687,
+    "test_recall": 0.9356,
+    "test_f1": 0.9009,
+    "test_average_precision": 0.9537,
+    "test_false_alarms_normal_machines": 0.0341,
+    "test_false_alarms_background": 0.4646,
+    "test_auc_same_machines": 0.8541,
+    "test_infected_captures_found": 0.9333,
+    "test_false_alarms_real_users": 0.4819,
+    "test_f1_advantage_over_boosting_x5": [
+      -0.062,
+      0.013
+    ],
+    "chosen_before_test": 1.0
+  },
+  "B_la_lst_2_x5_and_boosting_x5": {
+    "validation_precision": 0.9259,
+    "validation_recall": 0.8202,
+    "validation_f1": 0.8698,
+    "validation_average_precision": 0.9462,
+    "validation_false_alarms_normal_machines": 0.0279,
+    "validation_false_alarms_background": 0.247,
+    "validation_auc_same_machines": 0.8549,
+    "validation_infected_captures_found": 0.9539,
+    "test_precision": 0.8768,
+    "test_recall": 0.9566,
+    "test_f1": 0.9149,
+    "test_average_precision": 0.963,
+    "test_false_alarms_normal_machines": 0.0284,
+    "test_false_alarms_background": 0.4803,
+    "test_auc_same_machines": 0.879,
+    "test_infected_captures_found": 0.9333,
+    "test_false_alarms_real_users": 0.4039,
+    "test_f1_advantage_over_boosting_x5": [
+      -0.01,
+      0.014
+    ],
+    "chosen_before_test": 0.0
+  }
+}
