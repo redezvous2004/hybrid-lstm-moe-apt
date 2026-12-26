@@ -4,3 +4,4 @@ numpy
 scikit-learn>=1.3
 matplotlib
 joblib
+tabicl>=2.2  # only for "campaigns.py foundation"; downloads its 106 MB checkpoint from Hugging Face on first use
