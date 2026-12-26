@@ -4,6 +4,7 @@
     python campaigns.py curve        # same, with fewer malware campaigns in the training set
     python campaigns.py test         # train on the training set, score the test campaigns and the real users
     python campaigns.py users        # same, but the training set also has the traffic of the other real users
+    python campaigns.py seeds        # 5 seeds of LA-LST 2 and of boosting, averaged; one candidate chosen by validation, then tested
 """
 import argparse
 import copy
@@ -266,6 +267,49 @@ def test(data, jobs, seeds=(0, 1, 2)):
     return summary
 
 
+def seeds(data, jobs, count=5, repeats=3):
+    """Second attempt, decided before the test predictions were read: LA-LST 2 and boosting are each trained with 5 seeds and their
+    probabilities averaged. Candidates: A = LA-LST 2 x5, B = mean of LA-LST 2 x5 and boosting x5. The one with the higher validation F1
+    is compared once with boosting x5 on the test campaigns. All rows are reported, the chosen one is marked."""
+    train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
+    score = np.concatenate([rows, people])
+    divisions = [folds(data, repeat) for repeat in range(repeats)]
+    names = ['la_lst_2', 'boosting']
+    tasks = [(name, seed, None, None) for name in names for seed in range(count)]
+    tasks += [(name, seed, repeat, fold) for name in names for seed in range(count) for repeat in range(repeats) for fold in range(5)]
+
+    def task(name, seed, repeat, fold):
+        return train_and_score(name, data, train, score, seed) if repeat is None else train_and_score(name, data, *divisions[repeat][1][fold], seed)
+
+    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
+
+    def combine(get):
+        a, b = (np.mean([get(name, seed) for seed in range(count)], axis=0) for name in names)
+        return {'boosting_x5': b, 'A_la_lst_2_x5': a, 'B_la_lst_2_x5_and_boosting_x5': (a + b) / 2}
+
+    validation = []
+    for repeat in range(repeats):
+        def out_of_fold(name, seed, repeat=repeat):
+            p = np.zeros(len(data['labels']))
+            for fold in range(5):
+                p[divisions[repeat][1][fold][1]] = results[name, seed, repeat, fold]
+            return p[divisions[0][0]]
+        validation.append(combine(out_of_fold))
+    summary = {}
+    for name in validation[0]:
+        table = pd.DataFrame([report(data, divisions[0][0], v[name]) for v in validation])
+        summary[name] = {f'validation_{k}': v for k, v in table.mean().items()}
+    chosen = max(['A_la_lst_2_x5', 'B_la_lst_2_x5_and_boosting_x5'], key=lambda name: summary[name]['validation_f1'])
+    tested = combine(lambda name, seed: results[name, seed, None, None])
+    for name, p in tested.items():
+        summary[name].update({f'test_{k}': v for k, v in report(data, rows, p[:len(rows)]).items()})
+        summary[name]['test_false_alarms_real_users'] = (p[len(rows):] > 0.5).mean()
+        if name != 'boosting_x5':
+            summary[name]['test_f1_advantage_over_boosting_x5'] = interval(data, rows, p[:len(rows)], tested['boosting_x5'][:len(rows)])
+        summary[name]['chosen_before_test'] = float(name == chosen)
+    return summary
+
+
 def users(data, jobs):
     """Each real user in turn is kept out of training; the normal traffic of the others is added to the training set."""
     train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
@@ -291,11 +335,11 @@ def users(data, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('step', choices=['validate', 'curve', 'test', 'users'])
+    parser.add_argument('step', choices=['validate', 'curve', 'test', 'users', 'seeds'])
     parser.add_argument('--jobs', type=int, default=4, help='models trained at the same time, 2 threads each')
     parser.add_argument('--out', type=Path, default=Path('results/campaigns'))
     args = parser.parse_args()
-    summary = {'validate': validate, 'curve': curve, 'test': test, 'users': users}[args.step](load(), args.jobs)
+    summary = {'validate': validate, 'curve': curve, 'test': test, 'users': users, 'seeds': seeds}[args.step](load(), args.jobs)
     args.out.mkdir(parents=True, exist_ok=True)
     rounded = {str(name): {k: round(float(v), 4) if np.isscalar(v) else v for k, v in values.items()} for name, values in summary.items()}
     (args.out / f'{args.step}.json').write_text(json.dumps(rounded, indent=2) + '\n', encoding='utf-8')
