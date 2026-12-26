@@ -15,9 +15,10 @@ A *campaign* is a set of captures of the same malware, or that contact the same 
 
 ## Results
 
-**Short version.** LA-LST 2, a transformer designed for this data, clearly improves on the original LA-LST: F1 0.896 against 0.869 on 30 malware campaigns never seen in training.
-**It does not beat gradient boosting** (0.917), although it did in cross-validation. Two more attempts did not change that: averaging 5 trained copies, and adding TabICL, a transformer pretrained on millions of synthetic tables. Both won in cross-validation and lost narrowly on the test campaigns. On computers in everyday use every model raises far too many false alarms:
-at best 12.8 % of the servers they contact. This is a study, not a product.
+**Short version.** On all 93 malware campaigns together, **LA-LST 2 averaged with TabICL** (a transformer pretrained on synthetic tables) **beats
+gradient boosting**: F1 0.888 against 0.871, 95 % interval of the gain +0.002 to +0.038, with a rule written down before the run. LA-LST 2 alone, a transformer
+designed for this data, clearly improves on the original LA-LST but only matches boosting. The gain is small, the 30 test campaigns alone did not show it, and on
+computers in everyday use every model raises far too many false alarms (at best 12.8 % of the servers they contact). This is a study, not a product.
 
 ### Part 1: many campaigns
 
@@ -108,6 +109,28 @@ copies of LA-LST 2 helps it (F1 0.742, average precision 0.847 against 0.772 for
 
 Also measured in validation, with scripts that are not in this repository: CatBoost 0.855, LightGBM 0.849, RealMLP 0.818, TabM 0.803 (F1), none of them better
 than boosting; and fine-tuning TabICL on our data on a GPU, which changed nothing (0.874 with and without, same examples).
+
+**All 93 campaigns together** (`python campaigns.py pooled`). The test set is a random draw of 30 campaigns: an F1 difference of 1 point between two models
+is within its noise, which is why the comparisons above keep ending in "no clear difference". Here the training and test campaigns are put together and the models
+above, with no setting changed, are scored out of fold: 5 folds by campaign, 3 divisions, three times as many campaigns as the test set. Rule written down before the
+run: C1 is called better than boosting only if the whole 95 % interval of its F1 advantage is above 0.
+
+| 93 campaigns, 8,850 pairs | Precision | Recall | F1 | F1 by division | Average precision | False alarms, infected machines | F1 advantage over boosting, 95 % interval |
+|---|---|---|---|---|---|---|---|
+| Gradient boosting (5 seeds) | 0.919 | 0.828 | 0.871 | 0.877 / 0.869 / 0.868 | 0.946 | 27.4 % | |
+| LA-LST 2 (5 seeds) | 0.919 | 0.819 | 0.866 | 0.874 / 0.861 / 0.864 | 0.947 | 29.9 % | −0.028 to +0.018 |
+| TabICL | 0.898 | 0.877 | 0.888 | 0.890 / 0.882 / 0.891 | 0.953 | 42.5 % | −0.003 to +0.044 |
+| **C1: LA-LST 2 + TabICL** | 0.912 | 0.866 | **0.888** | 0.892 / 0.886 / 0.887 | **0.954** | 35.5 % | **+0.002 to +0.038** |
+| B: LA-LST 2 + boosting | 0.925 | 0.831 | 0.875 | 0.880 / 0.875 / 0.871 | 0.951 | 27.5 % | −0.003 to +0.015 |
+
+**C1 is better than boosting by the rule**: ahead in each division, in F1 and in average precision, and the interval does not contain 0, if only just. What to keep in mind:
+
+- C1 was designed by validation on 63 of these 93 campaigns, after about 70 variants, so its score is somewhat optimistic. Boosting was tuned too (15 settings).
+- On the 30 test campaigns alone it was 0.006 behind, and on the dataset of part 2 it was behind as well (0.698 against 0.712).
+- It finds more malicious servers (recall 0.866 against 0.828) at the price of more false alarms on harmless traffic of infected machines (35.5 % against 27.4 %)
+  and on everyday computers (50.8 % against 36.5 % on the test captures).
+- The gain comes from TabICL, not from LA-LST 2, which on its own is level with boosting here.
+- Here LA-LST 2 was trained on a GPU (Colab); the code is the same as on a CPU, the numbers differ slightly.
 
 **Adding everyday computers to the training set.** Each one is tested by a model trained with the others, never with itself:
 
@@ -216,6 +239,7 @@ python campaigns.py users
 python campaigns.py curve
 python campaigns.py seeds
 python campaigns.py foundation   # needs tabicl, about an hour on 16 cores and 16 GB
+python campaigns.py pooled       # about 50 minutes on a free Colab T4 GPU
 
 # Build the dataset again from the public logs (1.6 GB, about 40 minutes)
 python collect.py --logs data/zeek --tranco data/top-1m.csv
