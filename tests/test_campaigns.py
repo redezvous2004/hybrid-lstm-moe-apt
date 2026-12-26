@@ -75,8 +75,11 @@ def test_dataset_is_split_by_campaign():
     sets = [set(data['campaign'][data['split'] == name]) for name in ('train', 'test', 'users')]
     assert not (sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
     assert set(data['kind'][data['split'] == 'users']) == {'user'}
-    for train, score in campaigns.folds(data)[1]:
-        assert not set(data['campaign'][train]) & set(data['campaign'][score])
+    rows = np.flatnonzero(data['split'] != 'users')
+    for division in campaigns.divisions(data, rows):
+        assert sorted(np.concatenate([score for _, score in division])) == rows.tolist()
+        for train, score in division:
+            assert not set(data['campaign'][train]) & set(data['campaign'][score])
 
 
 def test_transformer_uses_both_inputs_and_ignores_padding():
@@ -101,17 +104,17 @@ def test_bins_fill_up_to_the_value():
 
 def test_scored_pairs_do_not_influence_training():
     data = campaigns.load()
-    train, score = campaigns.folds(data)[1][0]
+    train, score = campaigns.divisions(data, np.flatnonzero(data['split'] == 'train'))[0][0]
     train, score = train[::20], score[:50]
     changed = {**data, 'labels': data['labels'].copy(), 'features': data['features'].copy(), 'sequences': data['sequences'].copy()}
     changed['labels'][score[25:]] ^= 1
     changed['features'][score[25:]] += 100
     changed['sequences'][score[25:]] += 5
-    a, b = (campaigns.train_la_lst_2(d, train, score[:25], epochs=1) for d in (data, changed))
+    a, b = (campaigns.train_connection_transformer(d, train, score[:25], epochs=1) for d in (data, changed))
     assert np.array_equal(a, b)
 
 
-@pytest.mark.parametrize('name', campaigns.MODELS)
+@pytest.mark.parametrize('name', ['random_forest', 'boosting', 'connection_transformer'])  # TabICL would download 106 MB
 def test_every_model_learns_an_easy_problem(name):
     random = np.random.default_rng(0)
     labels = np.tile([0, 1], 90)
@@ -120,8 +123,8 @@ def test_every_model_learns_an_easy_problem(name):
             'features': random.normal(size=(180, 3)) + labels[:, None] * 3, 'feature_names': np.array(['connections', 'a', 'b']),
             'sequences': np.abs(random.normal(size=(180, 5, 8)) + labels[:, None, None] * 2).astype(np.float32)}  # like the real ones, never negative
     train, score = np.arange(120), np.arange(120, 180)
-    if name == 'la_lst_2':  # small batches, otherwise 120 examples give only 25 training steps
-        p = campaigns.train_la_lst_2(data, train, score, batch_size=16)
+    if name == 'connection_transformer':  # small batches, otherwise 120 examples give only 25 training steps
+        p = campaigns.train_connection_transformer(data, train, score, batch_size=16)
     else:
         p = campaigns.train_and_score(name, data, train, score)
     assert ((p > 0.5) == labels[score]).mean() > 0.85

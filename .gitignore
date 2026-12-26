@@ -9,8 +9,8 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# default output of main.py; the other folders of results/ are the runs of the README
-results/latest/
+
+
 *.pt
 .pytest_cache/
 .ruff_cache/
