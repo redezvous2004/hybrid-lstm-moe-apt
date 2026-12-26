@@ -8,13 +8,13 @@ never the content. The detector averages two transformers and is compared with t
 **Main comparison: all 93 malware campaigns** (`python campaigns.py compare`). Each model is trained on 4/5 of the campaigns and scored on the other 1/5, five times,
 so that every pair is scored by a model that never saw its campaign. Repeated with 3 different divisions. 8,850 pairs.
 
-| Model | Precision | Recall | F1 | Average precision | False alarms, harmless traffic of infected machines | False alarms, everyday computers | F1 advantage over boosting, 95 % interval |
-|---|---|---|---|---|---|---|---|
-| Random forest | 0.911 | 0.800 | 0.852 | 0.941 | 25.8 % | 28.9 % | −0.027 to −0.008 |
-| Gradient boosting | 0.919 | 0.828 | 0.871 | 0.946 | 27.4 % | 31.4 % | |
-| Connection Transformer | 0.919 | 0.818 | 0.866 | 0.947 | 29.9 % | 44.8 % | −0.028 to +0.018 |
-| TabICL | 0.898 | 0.877 | 0.888 | 0.953 | 42.4 % | 52.5 % | −0.003 to +0.044 |
-| **Detector** (mean of the two transformers) | 0.912 | 0.866 | **0.888** | **0.954** | 35.5 % | 48.1 % | **+0.002 to +0.038** |
+| Model | Precision | Recall | F1 | Average precision | F1 advantage over boosting, 95 % interval |
+|---|---|---|---|---|---|
+| Random forest | 0.911 | 0.800 | 0.852 | 0.941 | −0.027 to −0.008 |
+| Gradient boosting | 0.919 | 0.828 | 0.871 | 0.946 | |
+| Connection Transformer | 0.919 | 0.818 | 0.866 | 0.947 | −0.028 to +0.018 |
+| TabICL | 0.898 | 0.877 | 0.888 | 0.953 | −0.003 to +0.044 |
+| **Detector** (mean of the two transformers) | 0.912 | 0.866 | **0.888** | **0.954** | **+0.002 to +0.038** |
 
 - **The detector beats boosting**: F1 0.888 against 0.871, ahead in each of the 3 divisions (0.887 to 0.892 against 0.868 to 0.877) and in average precision.
   The rule was written down before the first run: "better" only if the whole 95 % interval of the advantage is above 0. It is, just.
