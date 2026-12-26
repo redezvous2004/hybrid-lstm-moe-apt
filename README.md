@@ -16,7 +16,7 @@ A *campaign* is a set of captures of the same malware, or that contact the same 
 ## Results
 
 **Short version.** LA-LST 2, a transformer designed for this data, clearly improves on the original LA-LST: F1 0.896 against 0.869 on 30 malware campaigns never seen in training.
-**It does not beat gradient boosting** (0.917), although it did in cross-validation. On computers in everyday use every model raises far too many false alarms:
+**It does not beat gradient boosting** (0.917), although it did in cross-validation. A second attempt, averaging 5 trained copies, did not change that. On computers in everyday use every model raises far too many false alarms:
 at best 12.8 % of the servers they contact. This is a study, not a product.
 
 ### Part 1: many campaigns
@@ -74,6 +74,20 @@ F1 advantage of LA-LST 2, 95 % interval (drawing whole campaigns at random):
 | Gradient boosting | −0.029 to +0.009 | no clear difference, boosting ahead |
 
 The F1 hides the main weakness: its benign examples are mostly the laboratory's clean machines, which are easy. The two last columns show the difficult ones.
+
+**Second attempt: averaging 5 copies** (`python campaigns.py seeds`). A network trained twice with different random starts makes different mistakes; averaging the
+probabilities of several copies usually helps. LA-LST 2 and boosting were each trained with 5 seeds. Two candidates: **A**, the mean of the 5 LA-LST 2, and **B**,
+the mean of A and of the 5 boosting models. The rule was written down before any test prediction was read: the candidate with the higher validation F1 is
+compared once with boosting (also 5 seeds) on the test campaigns, and the result is reported whatever it is. This uses the test set a second time.
+
+| 5 seeds each | Validation F1 | Validation average precision | Test F1 | Test average precision | Test F1 advantage over boosting, 95 % interval |
+|---|---|---|---|---|---|
+| Gradient boosting | 0.858 | 0.938 | 0.912 | 0.965 | |
+| **A: LA-LST 2** (chosen) | 0.872 | 0.946 | 0.901 | 0.954 | −0.062 to +0.013 |
+| B: LA-LST 2 + boosting | 0.870 | 0.946 | 0.915 | 0.963 | −0.010 to +0.014 |
+
+Same pattern as before: ahead in validation, behind on the test campaigns, and the difference is within the uncertainty of 30 campaigns. B did best on the
+test set, but it was not the candidate chosen beforehand, and its lead (+0.003) is far smaller than its interval: choosing it now would be choosing by the test set.
 
 **Adding everyday computers to the training set.** Each one is tested by a model trained with the others, never with itself:
 
@@ -180,6 +194,7 @@ python campaigns.py validate
 python campaigns.py test
 python campaigns.py users
 python campaigns.py curve
+python campaigns.py seeds
 
 # Build the dataset again from the public logs (1.6 GB, about 40 minutes)
 python collect.py --logs data/zeek --tranco data/top-1m.csv
