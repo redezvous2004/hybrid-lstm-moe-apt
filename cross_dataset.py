@@ -1,6 +1,7 @@
 """Train on dataset/campaigns.npz, test on the CICFlowMeter table used by main.py: other tool, other labels, no common campaign.
 
     python cross_dataset.py --data data/flowFeatures.csv
+    python cross_dataset.py --data data/flowFeatures.csv --foundation   # boosting x5, LA-LST 2 x5, TabICL and LA-LST 2 x5 + TabICL
 """
 import argparse
 import json
@@ -9,9 +10,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
+from joblib.externals.loky import get_reusable_executor
 from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
 
-from campaigns import MODELS, load, train_and_score
+from campaigns import MODELS, load, train_and_score, train_tabicl
 from collect import is_local
 from utils.behaviour import describe_pairs, first_hour
 from utils.preprocess import MISREAD_ADDRESSES, TCP
@@ -57,6 +59,7 @@ def main():
     parser.add_argument('--data', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--out', type=Path, default=Path('results/campaigns/cross_dataset.json'))
+    parser.add_argument('--foundation', action='store_true')
     args = parser.parse_args()
 
     c = first_hour(read_connections(pd.read_csv(args.data, usecols=COLUMNS)))
@@ -69,13 +72,22 @@ def main():
     score = len(data['labels']) + np.arange(len(labels))
     data['features'] = np.concatenate([data['features'], features[list(data['feature_names'])].to_numpy(np.float32)])
     data['sequences'], data['lengths'] = np.concatenate([data['sequences'], sequences]), np.concatenate([data['lengths'], lengths])
-    seeds = (0, 1, 2)
-    tasks = [(name, seed) for name in MODELS for seed in seeds]
-    found = dict(zip(tasks, Parallel(args.jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
-    runs = [{name: found[name, seed] for name in MODELS} for seed in seeds]
-    summary = {name: {metric: round(float(np.mean([function(run[name]) for run in runs])), 4) for metric, function in {
-        'precision': lambda p: precision_score(labels, p > 0.5), 'recall': lambda p: recall_score(labels, p > 0.5), 'f1': lambda p: f1_score(labels, p > 0.5),
-        'average_precision': lambda p: average_precision_score(labels, p), 'auc': lambda p: roc_auc_score(labels, p)}.items()} for name in MODELS}
+    metrics = {'precision': lambda p: precision_score(labels, p > 0.5), 'recall': lambda p: recall_score(labels, p > 0.5),
+               'f1': lambda p: f1_score(labels, p > 0.5), 'average_precision': lambda p: average_precision_score(labels, p),
+               'auc': lambda p: roc_auc_score(labels, p)}
+    if args.foundation:
+        tasks = [(name, seed) for name in ('la_lst_2', 'boosting') for seed in range(5)]
+        found = dict(zip(tasks, Parallel(args.jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
+        a, b = (np.mean([found[name, seed] for seed in range(5)], axis=0) for name in ('la_lst_2', 'boosting'))
+        get_reusable_executor().shutdown(wait=True)  # the idle workers still hold memory that TabICL needs
+        t = train_tabicl(data, train, score, threads=12)
+        runs = [{'boosting_x5': b, 'la_lst_2_x5': a, 'tabicl': t, 'C1_la_lst_2_x5_and_tabicl': (a + t) / 2}]
+    else:
+        seeds = (0, 1, 2)
+        tasks = [(name, seed) for name in MODELS for seed in seeds]
+        found = dict(zip(tasks, Parallel(args.jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
+        runs = [{name: found[name, seed] for name in MODELS} for seed in seeds]
+    summary = {name: {metric: round(float(np.mean([function(run[name]) for run in runs])), 4) for metric, function in metrics.items()} for name in runs[0]}
     training = np.unique(data['campaign'][train][data['labels'][train] == 1])
     summary['sizes'] = {'pairs': len(labels), 'malicious': int(labels.sum()), 'training_campaigns': len(training)}
     args.out.parent.mkdir(parents=True, exist_ok=True)
