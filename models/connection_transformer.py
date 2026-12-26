@@ -1,4 +1,4 @@
-"""LA-LST 2: a transformer that reads connections as tokens, guided by the behaviour of the whole hour.
+"""Connection Transformer: a transformer that reads connections as tokens, guided by the behaviour of the whole hour.
 
     connections (at most 60) -> values cut into bins -> tokens + [CLS] -> transformer ─┐
                                                                                        ├─> 16 small classifiers sharing their weights -> mean

@@ -1,16 +1,17 @@
-"""Compare detectors on the campaigns of dataset/campaigns.npz (built by collect.py).
+"""Compare the detector with gradient boosting and a random forest on the campaigns of dataset/campaigns.npz (built by collect.py).
 
-    python campaigns.py validate     # 5-fold cross-validation by campaign inside the training set, 3 times: used to choose the model
-    python campaigns.py curve        # same, with fewer malware campaigns in the training set
-    python campaigns.py test         # train on the training set, score the test campaigns and the real users
-    python campaigns.py users        # same, but the training set also has the traffic of the other real users
-    python campaigns.py seeds        # 5 seeds of LA-LST 2 and of boosting, averaged; one candidate chosen by validation, then tested
-    python campaigns.py foundation   # same, with TabICL, a transformer pretrained on synthetic tables
-    python campaigns.py pooled       # the models above, fixed, cross-validated on all 93 campaigns: training and test sets together
+    python campaigns.py validate   # 5-fold cross-validation by campaign inside the training set, 3 divisions: used to design the detector
+    python campaigns.py test       # train on the training set, score the 30 test campaigns and the everyday computers
+    python campaigns.py compare    # all 93 campaigns together, 5 folds by campaign, 3 divisions; the everyday computers are scored
+                                   # by models trained on all of them
+
+The detector is the mean of two transformers: the Connection Transformer, trained here, reads the connections of the hour one by one;
+TabICL, pretrained on synthetic tables and not trained here, reads the 45 features of the hour.
 """
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -21,16 +22,15 @@ import torch.nn.functional as F
 from joblib import Parallel, delayed
 from joblib.externals.loky import get_reusable_executor
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, f1_score, precision_score, roc_auc_score
 from sklearn.model_selection import StratifiedGroupKFold
 
-from models.ensemble_model import ELModel
 from models.connection_transformer import Bins, ConnectionTransformer
 
 DATASET = Path(__file__).parent / 'dataset' / 'campaigns.npz'
-MODELS = ['connections_only', 'random_forest', 'boosting', 'la_lst', 'la_lst_2']
-FINAL = 'la_lst_2'
+SEEDS = {'random_forest': 5, 'boosting': 5, 'connection_transformer': 5, 'tabicl': 1}  # probabilities averaged over the seeds
+DETECTOR = 'detector'
+NAMES = [*SEEDS, DETECTOR]
 BACKGROUND_WEIGHT = 4  # normal traffic of infected machines is rare but says most about what is malicious: repeat it in training
 
 
@@ -43,52 +43,6 @@ def load(path=DATASET):
     return data
 
 
-def train_la_lst(data, train, score, seed=0, epochs=25, patience=5):
-    """Fit on `train`, with one sixth of its campaigns to choose the epoch; return the malicious probability of the pairs `score`."""
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    labels, sequences, lengths = (data[k] for k in ('labels', 'sequences', 'lengths'))
-    splitter = StratifiedGroupKFold(6, shuffle=True, random_state=seed)
-    fit, valid = next(splitter.split(train, labels[train], data['campaign'][train]))
-    fit, valid = train[fit], train[valid]
-
-    # Scaling is learned from the fitted pairs only; padding stays at zero
-    real = np.arange(sequences.shape[1])[None] < lengths[:, None]
-    flows = sequences[fit][real[fit]]
-    sequences = torch.tensor((sequences - flows.mean(0)) / (flows.std(0) + 1e-6) * real[..., None], dtype=torch.float32)
-    lengths, targets = torch.tensor(lengths), torch.tensor(labels, dtype=torch.float32)
-    model = ELModel(sequences.shape[2], 64)
-
-    def forward(rows):
-        return model(sequences[rows], lengths[rows]).view(-1)
-
-    @torch.no_grad()
-    def predict(rows):
-        model.eval()
-        return np.concatenate([torch.sigmoid(forward(batch)).numpy() for batch in torch.tensor(rows).split(256)])
-
-    weight = (labels[fit] == 0).sum() / (labels[fit] == 1).sum()
-    criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weight, dtype=torch.float32))
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
-    best, best_state, waited = -1.0, None, 0
-    for _ in range(epochs):
-        model.train()
-        for rows in torch.tensor(np.random.permutation(fit)).split(64):
-            optimizer.zero_grad()
-            (criterion(forward(rows), targets[rows]) + 0.01 * model.aux_loss).backward()
-            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
-        value = average_precision_score(labels[valid], predict(valid))
-        if value > best:
-            best, best_state, waited = value, copy.deepcopy(model.state_dict()), 0
-        else:
-            waited += 1
-            if waited == patience:
-                break
-    model.load_state_dict(best_state)
-    return predict(score)
-
-
 def connection_columns(sequences, lengths):
     """What is easier to read if it is computed once: time since the first connection, ratios, and changes from one connection to the next."""
     up, down, up_pkts, down_pkts, _, gap = (sequences[..., i] for i in range(6))
@@ -99,7 +53,7 @@ def connection_columns(sequences, lengths):
     return x[order < lengths[:, None]].astype(np.float32)  # real connections only, one after the other
 
 
-def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2e-3, bins=24, device=None):
+def train_connection_transformer(data, train, score, seed=0, epochs=25, batch_size=128, rate=2e-3, bins=24, device=None):
     """Fit on all of `train` for a fixed number of epochs; return the malicious probability of the pairs `score`.
 
     Three things keep the network from learning the campaigns by heart: half of the connections are hidden, the network must guess the behaviour
@@ -163,10 +117,11 @@ def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2
         return np.concatenate([torch.sigmoid(average(*inputs(rows))[0]).mean(1).cpu().numpy() for rows in torch.tensor(score, device=device).split(256)]).astype(float)
 
 
-def train_tabicl(data, train, score, seed=0, threads=8):
+def train_tabicl(data, train, score, seed=0, threads=None):
     """TabICL (https://arxiv.org/abs/2602.11139): a transformer pretrained on millions of synthetic tables. It is not trained here: it reads the
     training pairs as its context and predicts the others in one pass, a little like a language model answering from examples in its prompt."""
     from tabicl import TabICLClassifier
+    threads = threads or min(8, os.cpu_count())
     torch.set_num_threads(threads)
     background = train[data['kind'][train] == 'background']
     train = np.concatenate([train, *[background] * (BACKGROUND_WEIGHT - 1)])
@@ -180,20 +135,28 @@ def train_tabicl(data, train, score, seed=0, threads=8):
 
 def train_and_score(name, data, train, score, seed=0):
     torch.set_num_threads(2)
-    if name == 'la_lst_2':
-        return train_la_lst_2(data, train, score, seed)
+    if name == 'connection_transformer':
+        return train_connection_transformer(data, train, score, seed)
+    if name == 'tabicl':
+        return train_tabicl(data, train, score, seed)
     background = train[data['kind'][train] == 'background']
     train = np.concatenate([train, *[background] * (BACKGROUND_WEIGHT - 1)])
-    if name == 'la_lst':
-        return train_la_lst(data, train, score, seed)
-    features = data['features']
-    if name == 'connections_only':
-        features = features[:, data['feature_names'] == 'connections']
-    model = {'connections_only': LogisticRegression(class_weight='balanced'),
-             'random_forest': RandomForestClassifier(300, class_weight='balanced', min_samples_leaf=2, random_state=seed),
+    model = {'random_forest': RandomForestClassifier(300, class_weight='balanced', min_samples_leaf=2, random_state=seed),
              'boosting': HistGradientBoostingClassifier(class_weight='balanced', max_iter=200, learning_rate=0.05, min_samples_leaf=20,
                                                         l2_regularization=1, max_features=0.3, random_state=seed)}[name]
-    return model.fit(features[train], data['labels'][train]).predict_proba(features[score])[:, 1]
+    return model.fit(data['features'][train], data['labels'][train]).predict_proba(data['features'][score])[:, 1]
+
+
+def score_all(data, splits, jobs):
+    """Every model on every (train, score) split; returns {(name, split): probabilities}. TabICL runs last and alone: it needs the memory."""
+    tasks = [(name, seed, i) for name in SEEDS if name != 'tabicl' for seed in range(SEEDS[name]) for i in range(len(splits))]
+    found = dict(zip(tasks, Parallel(jobs)(delayed(train_and_score)(name, data, *splits[i], seed) for name, seed, i in tasks)))
+    get_reusable_executor().shutdown(wait=True)  # the idle workers still hold memory
+    found.update({('tabicl', 0, i): train_tabicl(data, *split) for i, split in enumerate(splits)})
+    out = {(name, i): np.mean([found[name, seed, i] for seed in range(SEEDS[name])], axis=0) for name in SEEDS for i in range(len(splits))}
+    for i in range(len(splits)):
+        out[DETECTOR, i] = (out['connection_transformer', i] + out['tabicl', i]) / 2
+    return out
 
 
 def report(data, rows, p):
@@ -205,54 +168,6 @@ def report(data, rows, p):
             'average_precision': average_precision_score(labels, p), 'false_alarms_normal_machines': (p[kind == 'benign'] > 0.5).mean(),
             'false_alarms_background': (p[kind == 'background'] > 0.5).mean(),
             'auc_same_machines': roc_auc_score(labels[same_machines], p[same_machines]), 'infected_captures_found': found.mean()}
-
-
-def folds(data, repeat=0):
-    rows = np.flatnonzero(data['split'] == 'train')
-    splitter = StratifiedGroupKFold(5, shuffle=True, random_state=repeat)
-    return rows, [(rows[a], rows[b]) for a, b in splitter.split(rows, data['labels'][rows], data['campaign'][rows])]
-
-
-def validate(data, jobs, repeats=3):
-    """Three different ways to make the folds: the difference between two good models is smaller than the effect of one division."""
-    tasks = [(name, repeat, fold) for name in MODELS for repeat in range(repeats) for fold in range(5)]
-    divisions = [folds(data, repeat) for repeat in range(repeats)]
-    results = Parallel(jobs)(delayed(train_and_score)(name, data, *divisions[repeat][1][fold]) for name, repeat, fold in tasks)
-    predictions = {(name, repeat): np.zeros(len(data['labels'])) for name, repeat, _ in tasks}
-    for (name, repeat, fold), p in zip(tasks, results):
-        predictions[name, repeat][divisions[repeat][1][fold][1]] = p
-    summary = {}
-    for name in MODELS:
-        table = pd.DataFrame([report(data, divisions[0][0], predictions[name, repeat][divisions[0][0]]) for repeat in range(repeats)])
-        summary[name] = {**table.mean(), 'f1_by_division': table.f1.round(4).tolist(), 'average_precision_by_division': table.average_precision.round(4).tolist()}
-    return summary
-
-
-def curve(data, jobs, sizes=(3, 6, 12, 24, 48), repeats=4):
-    """Boosting only, because it is fast. Benign and background traffic stay; only the number of malware campaigns changes."""
-    rows, parts = folds(data)
-
-    def task(size, repeat, fold):
-        train, score = parts[fold]
-        malicious = data['labels'][train] == 1
-        campaigns = np.unique(data['campaign'][train][malicious])
-        chosen = np.random.default_rng(100 * repeat + fold).permutation(campaigns)[:size]
-        train = train[~malicious | np.isin(data['campaign'][train], chosen)]
-        return train_and_score('boosting', data, train, score, repeat)
-
-    tasks = [(size, repeat, fold) for size in sizes for repeat in range(repeats) for fold in range(len(parts))]
-    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
-    summary = {}
-    for size in sizes:
-        runs = []
-        for repeat in range(repeats):
-            p = np.zeros(len(data['labels']))
-            for fold, (_, score) in enumerate(parts):
-                p[score] = results[size, repeat, fold]
-            runs.append(report(data, rows, p[rows]))
-        table = pd.DataFrame(runs)
-        summary[size] = {**table.mean(), 'f1_std': table.f1.std(ddof=0)}
-    return summary
 
 
 def interval(data, rows, a, b=None, draws=1000):
@@ -268,181 +183,76 @@ def interval(data, rows, a, b=None, draws=1000):
     return [round(float(v), 3) for v in np.quantile(values, [0.025, 0.975])]
 
 
-def test(data, jobs, seeds=(0, 1, 2)):
-    train, rows, users = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
-    score = np.concatenate([rows, users])
-    tasks = [(name, seed) for name in MODELS for seed in seeds]
-    results = dict(zip(tasks, Parallel(jobs)(delayed(train_and_score)(name, data, train, score, seed) for name, seed in tasks)))
-    runs = [{name: results[name, seed] for name in MODELS} for seed in seeds]
-    summary = {}
-    for name in runs[0]:
-        table = pd.DataFrame([{**report(data, rows, run[name][:len(rows)]), 'false_alarms_real_users': (run[name][len(rows):] > 0.5).mean()}
-                              for run in runs])
-        summary[name] = {**table.mean(), 'f1_std': table.f1.std(ddof=0), 'f1_interval': interval(data, rows, runs[0][name][:len(rows)])}
-    for other in ('la_lst', 'random_forest', 'boosting'):
-        summary[FINAL][f'f1_advantage_over_{other}'] = interval(data, rows, runs[0][FINAL][:len(rows)], runs[0][other][:len(rows)])
-    alarms = pd.Series(runs[0][FINAL][len(rows):] > 0.5).groupby(data['capture'][users]).mean()
-    summary[FINAL]['false_alarms_by_user'] = alarms.round(4).to_dict()
-    return summary
+def divisions(data, rows, repeats=3):
+    """5 folds by campaign, a campaign is never on both sides; 3 different divisions, because one division moves F1 by about a point."""
+    return [[(rows[a], rows[b]) for a, b in StratifiedGroupKFold(5, shuffle=True, random_state=repeat).split(rows, data['labels'][rows], data['campaign'][rows])]
+            for repeat in range(repeats)]
 
 
-def seeds(data, jobs, count=5, repeats=3):
-    """Second attempt, decided before the test predictions were read: LA-LST 2 and boosting are each trained with 5 seeds and their
-    probabilities averaged. Candidates: A = LA-LST 2 x5, B = mean of LA-LST 2 x5 and boosting x5. The one with the higher validation F1
-    is compared once with boosting x5 on the test campaigns. All rows are reported, the chosen one is marked."""
-    train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
-    score = np.concatenate([rows, people])
-    divisions = [folds(data, repeat) for repeat in range(repeats)]
-    names = ['la_lst_2', 'boosting']
-    tasks = [(name, seed, None, None) for name in names for seed in range(count)]
-    tasks += [(name, seed, repeat, fold) for name in names for seed in range(count) for repeat in range(repeats) for fold in range(5)]
-
-    def task(name, seed, repeat, fold):
-        return train_and_score(name, data, train, score, seed) if repeat is None else train_and_score(name, data, *divisions[repeat][1][fold], seed)
-
-    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
-
-    def combine(get):
-        a, b = (np.mean([get(name, seed) for seed in range(count)], axis=0) for name in names)
-        return {'boosting_x5': b, 'A_la_lst_2_x5': a, 'B_la_lst_2_x5_and_boosting_x5': (a + b) / 2}
-
-    validation = []
-    for repeat in range(repeats):
-        def out_of_fold(name, seed, repeat=repeat):
+def cross_validate(data, rows, jobs, extra=()):
+    """Out-of-fold probabilities of `rows` for each division; `extra` splits are scored at the same time."""
+    parts = divisions(data, rows)
+    splits = [split for division in parts for split in division] + list(extra)
+    found = score_all(data, splits, jobs)
+    runs = []
+    for d, division in enumerate(parts):
+        run = {}
+        for name in NAMES:
             p = np.zeros(len(data['labels']))
-            for fold in range(5):
-                p[divisions[repeat][1][fold][1]] = results[name, seed, repeat, fold]
-            return p[divisions[0][0]]
-        validation.append(combine(out_of_fold))
+            for f, (_, score) in enumerate(division):
+                p[score] = found[name, d * 5 + f]
+            run[name] = p[rows]
+        runs.append(run)
+    return runs, {name: [found[name, len(splits) - len(extra) + i] for i in range(len(extra))] for name in NAMES}
+
+
+def summarise(data, rows, runs):
     summary = {}
-    for name in validation[0]:
-        table = pd.DataFrame([report(data, divisions[0][0], v[name]) for v in validation])
-        summary[name] = {f'validation_{k}': v for k, v in table.mean().items()}
-    chosen = max(['A_la_lst_2_x5', 'B_la_lst_2_x5_and_boosting_x5'], key=lambda name: summary[name]['validation_f1'])
-    tested = combine(lambda name, seed: results[name, seed, None, None])
-    for name, p in tested.items():
-        summary[name].update({f'test_{k}': v for k, v in report(data, rows, p[:len(rows)]).items()})
-        summary[name]['test_false_alarms_real_users'] = (p[len(rows):] > 0.5).mean()
-        if name != 'boosting_x5':
-            summary[name]['test_f1_advantage_over_boosting_x5'] = interval(data, rows, p[:len(rows)], tested['boosting_x5'][:len(rows)])
-        summary[name]['chosen_before_test'] = float(name == chosen)
-    return summary
-
-
-def foundation(data, jobs, count=5, repeats=3):
-    """Third attempt, decided before the test predictions were made. Validation: TabICL 0.876, LA-LST 2 x5 + TabICL 0.882 (F1).
-    The better one, C1 = mean of LA-LST 2 x5 and TabICL, is compared once with boosting x5 on the test campaigns. TabICL runs one fold
-    at a time: two at once do not fit in 16 GB."""
-    train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
-    score = np.concatenate([rows, people])
-    divisions = [folds(data, repeat) for repeat in range(repeats)]
-    names = ['la_lst_2', 'boosting']
-    tasks = [(name, seed, None, None) for name in names for seed in range(count)]
-    tasks += [(name, seed, repeat, fold) for name in names for seed in range(count) for repeat in range(repeats) for fold in range(5)]
-
-    def task(name, seed, repeat, fold):
-        return train_and_score(name, data, train, score, seed) if repeat is None else train_and_score(name, data, *divisions[repeat][1][fold], seed)
-
-    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
-    get_reusable_executor().shutdown(wait=True)  # the idle workers still hold memory that TabICL needs
-    for repeat in [None, *range(repeats)]:
-        for fold in [None] if repeat is None else range(5):
-            pair = (train, score) if repeat is None else divisions[repeat][1][fold]
-            results['tabicl', 0, repeat, fold] = train_tabicl(data, *pair, threads=12)
-
-    def combine(get):
-        a, b, t = np.mean([get('la_lst_2', s) for s in range(count)], axis=0), np.mean([get('boosting', s) for s in range(count)], axis=0), get('tabicl', 0)
-        return {'boosting_x5': b, 'la_lst_2_x5': a, 'tabicl': t, 'C1_la_lst_2_x5_and_tabicl': (a + t) / 2}
-
-    validation = []
-    for repeat in range(repeats):
-        def out_of_fold(name, seed, repeat=repeat):
-            p = np.zeros(len(data['labels']))
-            for fold in range(5):
-                p[divisions[repeat][1][fold][1]] = results[name, seed, repeat, fold]
-            return p[divisions[0][0]]
-        validation.append(combine(out_of_fold))
-    summary = {}
-    for name in validation[0]:
-        table = pd.DataFrame([report(data, divisions[0][0], v[name]) for v in validation])
-        summary[name] = {**{f'validation_{k}': v for k, v in table.mean().items()}, 'validation_f1_by_division': table.f1.round(4).tolist()}
-    tested = combine(lambda name, seed: results[name, seed, None, None])
-    for name, p in tested.items():
-        summary[name].update({f'test_{k}': v for k, v in report(data, rows, p[:len(rows)]).items()})
-        summary[name]['test_false_alarms_real_users'] = (p[len(rows):] > 0.5).mean()
-        if name != 'boosting_x5':
-            summary[name]['test_f1_advantage_over_boosting_x5'] = interval(data, rows, p[:len(rows)], tested['boosting_x5'][:len(rows)])
-    return summary
-
-
-def pooled(data, jobs, count=5, repeats=3):
-    """The test set is a random draw of 30 campaigns: too few to tell apart models 1 point of F1 apart. Here the training and test campaigns are
-    put together (93 malware campaigns) and every model, with the settings fixed above, is scored out of fold, 5 folds by campaign, 3 divisions.
-    Rule fixed before the run: C1 is called better than boosting only if the whole 95 % interval of its F1 advantage is above 0."""
-    rows = np.flatnonzero(np.isin(data['split'], ['train', 'test']))
-    divisions = []
-    for repeat in range(repeats):
-        splitter = StratifiedGroupKFold(5, shuffle=True, random_state=repeat)
-        divisions.append([(rows[a], rows[b]) for a, b in splitter.split(rows, data['labels'][rows], data['campaign'][rows])])
-    tasks = [(name, seed, repeat, fold) for name in ('la_lst_2', 'boosting') for seed in range(count) for repeat in range(repeats) for fold in range(5)]
-    results = dict(zip(tasks, Parallel(jobs)(delayed(train_and_score)(name, data, *divisions[repeat][fold], seed) for name, seed, repeat, fold in tasks)))
-    get_reusable_executor().shutdown(wait=True)  # the idle workers still hold memory that TabICL needs
-    for repeat in range(repeats):
-        for fold in range(5):
-            results['tabicl', 0, repeat, fold] = train_tabicl(data, *divisions[repeat][fold], threads=12)
-
-    def out_of_fold(name, repeat):
-        seeds = range(1) if name == 'tabicl' else range(count)
-        p = np.zeros(len(data['labels']))
-        for fold in range(5):
-            p[divisions[repeat][fold][1]] = np.mean([results[name, seed, repeat, fold] for seed in seeds], axis=0)
-        return p[rows]
-
-    models = []
-    for repeat in range(repeats):
-        a, b, t = (out_of_fold(name, repeat) for name in ('la_lst_2', 'boosting', 'tabicl'))
-        models.append({'boosting_x5': b, 'la_lst_2_x5': a, 'tabicl': t, 'C1_la_lst_2_x5_and_tabicl': (a + t) / 2, 'B_la_lst_2_x5_and_boosting_x5': (a + b) / 2})
-    summary = {}
-    for name in models[0]:
-        table = pd.DataFrame([report(data, rows, m[name]) for m in models])
-        mean = np.mean([m[name] for m in models], axis=0)
+    mean = {name: np.mean([run[name] for run in runs], axis=0) for name in NAMES}
+    for name in NAMES:
+        table = pd.DataFrame([report(data, rows, run[name]) for run in runs])
         summary[name] = {**table.mean(), 'f1_by_division': table.f1.round(4).tolist()}
-        if name != 'boosting_x5':
-            summary[name]['f1_advantage_over_boosting_x5'] = interval(data, rows, mean, np.mean([m['boosting_x5'] for m in models], axis=0))
+        if name != 'boosting':
+            summary[name]['f1_advantage_over_boosting'] = interval(data, rows, mean[name], mean['boosting'])
+    return summary
+
+
+def validate(data, jobs):
+    rows = np.flatnonzero(data['split'] == 'train')
+    return summarise(data, rows, cross_validate(data, rows, jobs)[0])
+
+
+def compare(data, jobs):
+    """The test set is a random draw of 30 campaigns: too few to tell apart two models 1 point of F1 apart. Here the training and test campaigns
+    are put together (93 malware campaigns, three times as many) and every model, its settings fixed beforehand, is scored out of fold."""
+    rows, users = np.flatnonzero(np.isin(data['split'], ['train', 'test'])), np.flatnonzero(data['split'] == 'users')
+    runs, extra = cross_validate(data, rows, jobs, extra=[(rows, users)])
+    summary = summarise(data, rows, runs)
+    for name in NAMES:
+        summary[name]['false_alarms_everyday_computers'] = (extra[name][0] > 0.5).mean()
     summary['sizes'] = {'pairs': len(rows), 'malware_campaigns': len(np.unique(data['campaign'][rows][data['labels'][rows] == 1]))}
     return summary
 
 
-def users(data, jobs):
-    """Each real user in turn is kept out of training; the normal traffic of the others is added to the training set."""
-    train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
-    groups = np.unique(data['campaign'][people])  # two captures of the same person are kept out together
-    tasks = [(name, group) for name in MODELS for group in groups]
-
-    def task(name, group):
-        out = data['campaign'][people] == group
-        return train_and_score(name, data, np.concatenate([train, people[~out]]), np.concatenate([rows, people[out]]))
-
-    results = dict(zip(tasks, Parallel(jobs)(delayed(task)(*t) for t in tasks)))
-    runs = {group: {name: results[name, group] for name in MODELS} for group in groups}
+def test(data, jobs):
+    train, rows, users = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
+    found = score_all(data, [(train, np.concatenate([rows, users]))], jobs)
     summary = {}
-    for name in MODELS:
-        alarms = np.zeros(len(people))
-        for group in groups:
-            alarms[data['campaign'][people] == group] = runs[group][name][len(rows):] > 0.5
-        table = pd.DataFrame([report(data, rows, runs[group][name][:len(rows)]) for group in groups])
-        summary[name] = {**table.mean(), 'false_alarms_real_users': alarms.mean(),
-                         'false_alarms_by_user': pd.Series(alarms).groupby(data['capture'][people]).mean().round(4).to_dict()}
+    for name in NAMES:
+        p = found[name, 0]
+        summary[name] = {**report(data, rows, p[:len(rows)]), 'false_alarms_everyday_computers': (p[len(rows):] > 0.5).mean()}
+        if name != 'boosting':
+            summary[name]['f1_advantage_over_boosting'] = interval(data, rows, p[:len(rows)], found['boosting', 0][:len(rows)])
     return summary
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('step', choices=['validate', 'curve', 'test', 'users', 'seeds', 'foundation', 'pooled'])
+    parser.add_argument('step', choices=['validate', 'test', 'compare'])
     parser.add_argument('--jobs', type=int, default=4, help='models trained at the same time, 2 threads each')
-    parser.add_argument('--out', type=Path, default=Path('results/campaigns'))
+    parser.add_argument('--out', type=Path, default=Path('results'))
     args = parser.parse_args()
-    summary = {'validate': validate, 'curve': curve, 'test': test, 'users': users, 'seeds': seeds, 'foundation': foundation, 'pooled': pooled}[args.step](load(), args.jobs)
+    summary = {'validate': validate, 'test': test, 'compare': compare}[args.step](load(), args.jobs)
     args.out.mkdir(parents=True, exist_ok=True)
     rounded = {str(name): {k: round(float(v), 4) if np.isscalar(v) else v for k, v in values.items()} for name, values in summary.items()}
     (args.out / f'{args.step}.json').write_text(json.dumps(rounded, indent=2) + '\n', encoding='utf-8')
