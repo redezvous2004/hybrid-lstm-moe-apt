@@ -35,13 +35,16 @@ so that every pair is scored by a model that never saw its campaign. Repeated wi
 - **Validation** (`python campaigns.py validate`) is where the detector was designed, about 70 variants: its lead there is optimistic. Boosting was tuned too (best of 15 settings).
 - **Test** (`python campaigns.py test`): the detector is 0.008 behind boosting, interval −0.040 to +0.008. 30 campaigns cannot tell apart two models 1 point apart;
   that is why the main comparison uses all 93. The test campaigns are part of them.
-- **Other dataset** (`python cross_dataset.py`): 1,029 pairs, 152 malicious, from other captures converted by CICFlowMeter instead of Zeek, not included (private).
+- **Other dataset**: 1,029 pairs, 152 malicious, from other captures converted by CICFlowMeter instead of Zeek, not included (private).
   Trained on the 81 campaigns that share no server with it. All models find about 95 % of the malicious pairs with far too many false alarms; TabICL suffers most.
 
 ## Data
 
-`dataset/campaigns.npz`, built by `collect.py` from public captures of the [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-malware): machines
-infected on purpose, clean machines, and computers used normally by people. Only the beginning of their [Zeek](https://zeek.org) connection logs is downloaded, never the malware.
+**Source.** All data comes from the public captures of the [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-malware)
+(CTU, Malware Capture Facility Project, https://mcfp.felk.cvut.cz/publicDatasets/): machines infected on purpose (`CTU-Malware-Capture-Botnet-*`), clean machines
+(`CTU-Normal-*`), and computers used normally by people, later infected (`CTU-Mixed-Capture-*`). Only the beginning of their [Zeek](https://zeek.org) connection logs was used,
+never the packets nor the malware. `dataset/test_captures.txt` lists the captures of that source that form the test set. The computed dataset (`dataset/campaigns.npz`)
+is not included in this repository.
 
 **One example** is a pair *(machine, server)* observed during exactly one hour, from its first connection. Only TCP pairs that exchanged data both ways.
 
@@ -63,7 +66,7 @@ infected on purpose, clean machines, and computers used normally by people. Only
 | Test set (drawn once, before any training) | 714 | 127 | 1,232 | 30 |
 | Everyday computers (6 captures, 5 people) | | | 3,860 | |
 
-**What the models see**, computed by `utils/behaviour.py`; no address, name, port number or date:
+**What the models see**, computed from the connection logs; no address, name, port number or date:
 
 - the **sequence of connections** of the hour, at most 60, each with 8 numbers: bytes and packets each way, duration, time since the previous one, web port or not, answered or not;
 - **45 features of the hour**: number of connections and of active minutes, regularity of the waits between connections, share of unanswered or empty connections,
@@ -106,28 +109,20 @@ All models give more weight to the rare harmless traffic of infected machines: w
 ```bash
 pip install -r requirements.txt
 
+# needs dataset/campaigns.npz (not included), with the arrays described in campaigns.load()
 python campaigns.py compare   # main table; about 50 minutes on a free Colab T4 GPU
 python campaigns.py validate
 python campaigns.py test
-python -m pytest
-
-# Build the dataset again from the public logs (1.6 GB, about 40 minutes)
-python collect.py --logs data/zeek --tranco data/top-1m.csv
-
-# Other dataset: a CICFlowMeter table with the columns listed in cross_dataset.py
-python cross_dataset.py --data flows.csv
 ```
 
 Results are written to `results/`. On a CPU the Connection Transformer gives slightly different numbers than on a GPU.
 
 | Path | Content |
 |---|---|
-| `collect.py` | Download the logs, label the pairs, form the campaigns, split |
-| `utils/behaviour.py` | One hour of a pair → sequence of connections + 45 features |
 | `models/connection_transformer.py` | Connection Transformer |
 | `campaigns.py` | Training of every model, the three evaluations |
-| `cross_dataset.py` | Test on a dataset made by another tool |
-| `tests/` | Among others: no campaign on both sides, scored pairs cannot influence training, padding is ignored |
+| `dataset/test_captures.txt` | Captures of the public source that form the test set |
+| `results/` | Numbers of the README: `compare`, `validate`, `test`, and the other dataset |
 
 ## Limits
 

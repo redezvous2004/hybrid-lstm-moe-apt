@@ -1,4 +1,4 @@
-"""Compare the detector with gradient boosting and a random forest on the campaigns of dataset/campaigns.npz (built by collect.py).
+"""Compare the detector with gradient boosting and a random forest on the campaigns of dataset/campaigns.npz (not included, see the README).
 
     python campaigns.py validate   # 5-fold cross-validation by campaign inside the training set, 3 divisions: used to design the detector
     python campaigns.py test       # train on the training set, score the 30 test campaigns and the everyday computers
@@ -35,6 +35,8 @@ BACKGROUND_WEIGHT = 4  # normal traffic of infected machines is rare but says mo
 
 
 def load(path=DATASET):
+    """Arrays, one row per pair: features (45 per pair), feature_names, sequences (60 connections x 8 numbers, zero padded), lengths,
+    kind (benign, background, malicious or user), split (train, test or users), capture, campaign, server."""
     with np.load(path) as file:
         data = {name: file[name] for name in file.files}
     data['sequences'] = data['sequences'].astype(np.float32)
@@ -250,9 +252,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('step', choices=['validate', 'test', 'compare'])
     parser.add_argument('--jobs', type=int, default=4, help='models trained at the same time, 2 threads each')
+    parser.add_argument('--data', type=Path, default=DATASET)
     parser.add_argument('--out', type=Path, default=Path('results'))
     args = parser.parse_args()
-    summary = {'validate': validate, 'test': test, 'compare': compare}[args.step](load(), args.jobs)
+    summary = {'validate': validate, 'test': test, 'compare': compare}[args.step](load(args.data), args.jobs)
     args.out.mkdir(parents=True, exist_ok=True)
     rounded = {str(name): {k: round(float(v), 4) if np.isscalar(v) else v for k, v in values.items()} for name, values in summary.items()}
     (args.out / f'{args.step}.json').write_text(json.dumps(rounded, indent=2) + '\n', encoding='utf-8')
