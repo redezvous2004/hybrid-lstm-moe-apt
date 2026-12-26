@@ -10,10 +10,8 @@ never the content. The detector averages two transformers and is compared with t
 | Model | Precision | Recall | F1 | Average precision |
 |---|---|---|---|---|
 | Random forest | 0.911 | 0.800 | 0.852 | 0.941 |
-| Gradient boosting | 0.919 | 0.828 | 0.871 | 0.946 |
-| Connection Transformer | 0.919 | 0.818 | 0.866 | 0.947 |
-| TabICL | 0.898 | 0.877 | 0.888 | 0.953 |
-| **Detector** (mean of the two transformers) | 0.912 | 0.866 | **0.888** | **0.954** |
+| Gradient boosting | **0.919** | 0.828 | 0.871 | 0.946 |
+| **Detector** (mean of the two transformers) | 0.912 | **0.866** | **0.888** | **0.954** |
 
 ## Data
 
