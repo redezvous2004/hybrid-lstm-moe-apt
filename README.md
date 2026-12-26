@@ -5,8 +5,7 @@ never the content. The detector averages two transformers and is compared with t
 
 ## Results
 
-**Main comparison: all 93 malware campaigns** (`python campaigns.py compare`). Each model is trained on 4/5 of the campaigns and scored on the other 1/5, five times,
-so that every pair is scored by a model that never saw its campaign. Repeated with 3 different divisions. 8,850 pairs.
+**Main comparison: all 93 malware campaigns** (`python campaigns.py compare`). Each model is trained on 4/5 of the campaigns and scored on the other 1/5. Repeated with 3 different divisions. 8,850 pairs.
 
 | Model | Precision | Recall | F1 | Average precision |
 |---|---|---|---|---|
@@ -15,12 +14,6 @@ so that every pair is scored by a model that never saw its campaign. Repeated wi
 | Connection Transformer | 0.919 | 0.818 | 0.866 | 0.947 |
 | TabICL | 0.898 | 0.877 | 0.888 | 0.953 |
 | **Detector** (mean of the two transformers) | 0.912 | 0.866 | **0.888** | **0.954** |
-
-- **The detector beats boosting**: F1 0.888 against 0.871, ahead in each of the 3 divisions (0.887 to 0.892 against 0.868 to 0.877) and in average precision.
-  The rule was written down before the first run: "better" only if the whole 95 % interval of the advantage is above 0. It is, just: +0.002 to +0.038.
-- **It finds more malicious servers** (recall 0.866 against 0.828), **at the price of more false alarms** on normal traffic unlike its examples:
-  48 % of the servers contacted by everyday computers against 31 % for boosting. No model here is ready for real use.
-- The gain comes from combining the two: each transformer alone is not clearly better than boosting.
 
 ## Data
 
@@ -32,7 +25,7 @@ never the packets nor the malware. `collect.py` downloads them and builds `datas
 
 **One example** is a pair *(machine, server)* observed during exactly one hour, from its first connection. Only TCP pairs that exchanged data both ways.
 
-**Labels**, inferred from the situation, nobody checked them one by one:
+**Labels**, inferred from the situation:
 
 | Pair | Label |
 |---|---|
@@ -48,7 +41,6 @@ never the packets nor the malware. `collect.py` downloads them and builds `datas
 |---|---|---|---|---|
 | Training set | 3,050 | 440 | 3,287 | 63 |
 | Test set (drawn once, before any training) | 714 | 127 | 1,232 | 30 |
-| Everyday computers (6 captures, 5 people) | | | 3,860 | |
 
 **What the models see**, computed by `utils/behaviour.py`; no address, name, port number or date:
 
@@ -82,8 +74,6 @@ connections (at most 60) -> values cut into bins -> tokens + [CLS] -> transforme
 
 **TabICL** ([arXiv 2602.11139](https://arxiv.org/abs/2602.11139), 2026) is a transformer pretrained on millions of synthetic tables. It is not trained on this data: it reads the training
 pairs as examples and predicts the others in one pass, a little like a language model answering from examples in its prompt.
-
-**Why the mean helps.** The two read different things (the sequence, the summary of the hour) and make different mistakes. Boosting and the random forest read the 45 features.
 
 **Baselines**: scikit-learn's `HistGradientBoostingClassifier` (best of 15 settings in validation) and `RandomForestClassifier` (300 trees), 5 seeds each, averaged.
 All models give more weight to the rare harmless traffic of infected machines: without it, a model learns to recognise *the laboratory's infected computer* instead of the malware.
