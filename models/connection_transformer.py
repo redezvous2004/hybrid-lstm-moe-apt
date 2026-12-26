@@ -86,9 +86,9 @@ class ConnectionTransformer(nn.Module):
         mix: (share, order) blends each example with another one before the classifiers (training only).
         """
         batch, length = connections.shape[:2]
-        real = torch.arange(length) < lengths[:, None]
+        real = torch.arange(length, device=connections.device) < lengths[:, None]
         if self.training:  # hide connections at random, never the first one
-            visible = torch.rand(batch, length) > self.hidden_connections
+            visible = torch.rand(batch, length, device=connections.device) > self.hidden_connections
             visible[:, 0] = True
             real = real & visible
         tokens = torch.cat([self.cls.expand(batch, 1, -1), self.embed(connections) + self.position[:length]], dim=1)
