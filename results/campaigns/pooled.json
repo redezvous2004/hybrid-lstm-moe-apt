@@ -1,0 +1,97 @@
+{
+  "boosting_x5": {
+    "precision": 0.9188,
+    "recall": 0.8282,
+    "f1": 0.8711,
+    "average_precision": 0.9456,
+    "false_alarms_normal_machines": 0.0266,
+    "false_alarms_background": 0.274,
+    "auc_same_machines": 0.8547,
+    "infected_captures_found": 0.9628,
+    "f1_by_division": [
+      0.8765,
+      0.8688,
+      0.8681
+    ]
+  },
+  "la_lst_2_x5": {
+    "precision": 0.9194,
+    "recall": 0.8185,
+    "f1": 0.866,
+    "average_precision": 0.9472,
+    "false_alarms_normal_machines": 0.0222,
+    "false_alarms_background": 0.2992,
+    "auc_same_machines": 0.8457,
+    "infected_captures_found": 0.9543,
+    "f1_by_division": [
+      0.8736,
+      0.8607,
+      0.8636
+    ],
+    "f1_advantage_over_boosting_x5": [
+      -0.028,
+      0.018
+    ]
+  },
+  "tabicl": {
+    "precision": 0.8981,
+    "recall": 0.8773,
+    "f1": 0.8876,
+    "average_precision": 0.9532,
+    "false_alarms_normal_machines": 0.0297,
+    "false_alarms_background": 0.4245,
+    "auc_same_machines": 0.847,
+    "infected_captures_found": 0.9763,
+    "f1_by_division": [
+      0.8898,
+      0.8823,
+      0.8908
+    ],
+    "f1_advantage_over_boosting_x5": [
+      -0.003,
+      0.044
+    ]
+  },
+  "C1_la_lst_2_x5_and_tabicl": {
+    "precision": 0.9124,
+    "recall": 0.8656,
+    "f1": 0.8883,
+    "average_precision": 0.9542,
+    "false_alarms_normal_machines": 0.0247,
+    "false_alarms_background": 0.3551,
+    "auc_same_machines": 0.8525,
+    "infected_captures_found": 0.9712,
+    "f1_by_division": [
+      0.8922,
+      0.886,
+      0.8868
+    ],
+    "f1_advantage_over_boosting_x5": [
+      0.002,
+      0.038
+    ]
+  },
+  "B_la_lst_2_x5_and_boosting_x5": {
+    "precision": 0.9247,
+    "recall": 0.8307,
+    "f1": 0.8752,
+    "average_precision": 0.9508,
+    "false_alarms_normal_machines": 0.0218,
+    "false_alarms_background": 0.2751,
+    "auc_same_machines": 0.8574,
+    "infected_captures_found": 0.9594,
+    "f1_by_division": [
+      0.8795,
+      0.8754,
+      0.8706
+    ],
+    "f1_advantage_over_boosting_x5": [
+      -0.003,
+      0.015
+    ]
+  },
+  "sizes": {
+    "pairs": 8850.0,
+    "malware_campaigns": 93.0
+  }
+}

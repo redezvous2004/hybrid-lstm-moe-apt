@@ -6,6 +6,7 @@
     python campaigns.py users        # same, but the training set also has the traffic of the other real users
     python campaigns.py seeds        # 5 seeds of LA-LST 2 and of boosting, averaged; one candidate chosen by validation, then tested
     python campaigns.py foundation   # same, with TabICL, a transformer pretrained on synthetic tables
+    python campaigns.py pooled       # the models above, fixed, cross-validated on all 93 campaigns: training and test sets together
 """
 import argparse
 import copy
@@ -98,12 +99,13 @@ def connection_columns(sequences, lengths):
     return x[order < lengths[:, None]].astype(np.float32)  # real connections only, one after the other
 
 
-def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2e-3, bins=24):
+def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2e-3, bins=24, device=None):
     """Fit on all of `train` for a fixed number of epochs; return the malicious probability of the pairs `score`.
 
     Three things keep the network from learning the campaigns by heart: half of the connections are hidden, the network must guess the behaviour
     of the hour from the visible ones, and examples are blended two by two.
     """
+    device = device or ('cuda' if torch.cuda.is_available() else 'cpu')  # same code on a CPU or a GPU; the numbers differ slightly
     torch.manual_seed(seed)
     random = np.random.default_rng(seed)
     labels, lengths, raw = data['labels'], data['lengths'], data['features']
@@ -114,20 +116,20 @@ def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2
     known = connections[np.isin(owner, train)]
     scaled = np.clip((connections - known.mean(0)) / (known.std(0) + 1e-6), -5, 5)
     connections = np.concatenate([scaled, Bins(known, bins)(connections).reshape(len(scaled), -1)], axis=1).astype(np.float32)
-    connections = torch.tensor(np.concatenate([connections, np.zeros_like(connections[:1])]))  # the last row is the padding
+    connections = torch.tensor(np.concatenate([connections, np.zeros_like(connections[:1])])).to(device)  # the last row is the padding
     index = np.full(data['sequences'].shape[:2], len(owner))
     index[np.arange(index.shape[1]) < lengths[:, None]] = np.arange(len(owner))
-    index, size = torch.tensor(index), torch.tensor(lengths)
-    features = torch.tensor(Bins(raw[train], bins)(raw))
-    behaviour = torch.tensor(np.clip((raw - raw[train].mean(0)) / (raw[train].std(0) + 1e-6), -5, 5), dtype=torch.float32)
+    index, size = torch.tensor(index).to(device), torch.tensor(lengths).to(device)
+    features = torch.tensor(Bins(raw[train], bins)(raw)).to(device)
+    behaviour = torch.tensor(np.clip((raw - raw[train].mean(0)) / (raw[train].std(0) + 1e-6), -5, 5), dtype=torch.float32).to(device)
 
     weight = np.where(data['kind'] == 'background', float(BACKGROUND_WEIGHT), 1.0)
     for label in (0, 1):  # both classes count as much
         rows = train[labels[train] == label]
         weight[rows] *= len(train) / 2 / weight[rows].sum()
-    weight, targets = torch.tensor(weight, dtype=torch.float32), torch.tensor(labels, dtype=torch.float32)[:, None] * 0.9 + 0.05
+    weight, targets = torch.tensor(weight, dtype=torch.float32).to(device), (torch.tensor(labels, dtype=torch.float32)[:, None] * 0.9 + 0.05).to(device)
 
-    model = ConnectionTransformer(connections.shape[1], raw.shape[1], bins)
+    model = ConnectionTransformer(connections.shape[1], raw.shape[1], bins).to(device)
     average = copy.deepcopy(model).eval()  # moving average of the weights, more stable than the last ones
 
     def inputs(rows):
@@ -143,10 +145,10 @@ def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2
             part = part[np.argsort(lengths[part] + random.random(len(part)))]  # similar lengths together: less padding
             batches += [part[i:i + batch_size] for i in range(0, len(part), batch_size)]
         for i in random.permutation(len(batches)):
-            rows, step = torch.tensor(batches[i]), step + 1
+            rows, step = torch.tensor(batches[i], device=device), step + 1
             for group in optimizer.param_groups:
                 group['lr'] = rate * min(1, step / (0.1 * steps)) * (0.5 + 0.5 * np.cos(np.pi * min(1, step / steps)))
-            share, order = float(random.beta(0.2, 0.2)), torch.randperm(len(rows))
+            share, order = float(random.beta(0.2, 0.2)), torch.randperm(len(rows), device=device)
             logits, guess = model(*inputs(rows), mix=(share, order))
             target = share * targets[rows] + (1 - share) * targets[rows][order]
             loss = F.binary_cross_entropy_with_logits(logits, target.expand_as(logits), reduction='none').mean(1)
@@ -158,7 +160,7 @@ def train_la_lst_2(data, train, score, seed=0, epochs=25, batch_size=128, rate=2
                 for a, b in zip(average.parameters(), model.parameters()):
                     a.lerp_(b, 1 - min(0.99, (1 + step) / (10 + step)))
     with torch.no_grad():
-        return np.concatenate([torch.sigmoid(average(*inputs(rows))[0]).mean(1).numpy() for rows in torch.tensor(score).split(256)]).astype(float)
+        return np.concatenate([torch.sigmoid(average(*inputs(rows))[0]).mean(1).cpu().numpy() for rows in torch.tensor(score, device=device).split(256)]).astype(float)
 
 
 def train_tabicl(data, train, score, seed=0, threads=8):
@@ -168,7 +170,8 @@ def train_tabicl(data, train, score, seed=0, threads=8):
     torch.set_num_threads(threads)
     background = train[data['kind'][train] == 'background']
     train = np.concatenate([train, *[background] * (BACKGROUND_WEIGHT - 1)])
-    model = TabICLClassifier(checkpoint_version='tabicl-classifier-v2-20260212.ckpt', device='cpu', random_state=seed, n_jobs=threads,
+    model = TabICLClassifier(checkpoint_version='tabicl-classifier-v2-20260212.ckpt', device='cuda' if torch.cuda.is_available() else 'cpu',
+                             random_state=seed, n_jobs=threads,
                              batch_size=2)  # 2 of its 8 views at a time instead of 8: same result, less memory
     model.fit(data['features'][train], data['labels'][train])
     # pairs to score do not see each other, so they can go in pieces: all at once does not fit in 16 GB
@@ -372,6 +375,44 @@ def foundation(data, jobs, count=5, repeats=3):
     return summary
 
 
+def pooled(data, jobs, count=5, repeats=3):
+    """The test set is a random draw of 30 campaigns: too few to tell apart models 1 point of F1 apart. Here the training and test campaigns are
+    put together (93 malware campaigns) and every model, with the settings fixed above, is scored out of fold, 5 folds by campaign, 3 divisions.
+    Rule fixed before the run: C1 is called better than boosting only if the whole 95 % interval of its F1 advantage is above 0."""
+    rows = np.flatnonzero(np.isin(data['split'], ['train', 'test']))
+    divisions = []
+    for repeat in range(repeats):
+        splitter = StratifiedGroupKFold(5, shuffle=True, random_state=repeat)
+        divisions.append([(rows[a], rows[b]) for a, b in splitter.split(rows, data['labels'][rows], data['campaign'][rows])])
+    tasks = [(name, seed, repeat, fold) for name in ('la_lst_2', 'boosting') for seed in range(count) for repeat in range(repeats) for fold in range(5)]
+    results = dict(zip(tasks, Parallel(jobs)(delayed(train_and_score)(name, data, *divisions[repeat][fold], seed) for name, seed, repeat, fold in tasks)))
+    get_reusable_executor().shutdown(wait=True)  # the idle workers still hold memory that TabICL needs
+    for repeat in range(repeats):
+        for fold in range(5):
+            results['tabicl', 0, repeat, fold] = train_tabicl(data, *divisions[repeat][fold], threads=12)
+
+    def out_of_fold(name, repeat):
+        seeds = range(1) if name == 'tabicl' else range(count)
+        p = np.zeros(len(data['labels']))
+        for fold in range(5):
+            p[divisions[repeat][fold][1]] = np.mean([results[name, seed, repeat, fold] for seed in seeds], axis=0)
+        return p[rows]
+
+    models = []
+    for repeat in range(repeats):
+        a, b, t = (out_of_fold(name, repeat) for name in ('la_lst_2', 'boosting', 'tabicl'))
+        models.append({'boosting_x5': b, 'la_lst_2_x5': a, 'tabicl': t, 'C1_la_lst_2_x5_and_tabicl': (a + t) / 2, 'B_la_lst_2_x5_and_boosting_x5': (a + b) / 2})
+    summary = {}
+    for name in models[0]:
+        table = pd.DataFrame([report(data, rows, m[name]) for m in models])
+        mean = np.mean([m[name] for m in models], axis=0)
+        summary[name] = {**table.mean(), 'f1_by_division': table.f1.round(4).tolist()}
+        if name != 'boosting_x5':
+            summary[name]['f1_advantage_over_boosting_x5'] = interval(data, rows, mean, np.mean([m['boosting_x5'] for m in models], axis=0))
+    summary['sizes'] = {'pairs': len(rows), 'malware_campaigns': len(np.unique(data['campaign'][rows][data['labels'][rows] == 1]))}
+    return summary
+
+
 def users(data, jobs):
     """Each real user in turn is kept out of training; the normal traffic of the others is added to the training set."""
     train, rows, people = (np.flatnonzero(data['split'] == name) for name in ('train', 'test', 'users'))
@@ -397,11 +438,11 @@ def users(data, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('step', choices=['validate', 'curve', 'test', 'users', 'seeds', 'foundation'])
+    parser.add_argument('step', choices=['validate', 'curve', 'test', 'users', 'seeds', 'foundation', 'pooled'])
     parser.add_argument('--jobs', type=int, default=4, help='models trained at the same time, 2 threads each')
     parser.add_argument('--out', type=Path, default=Path('results/campaigns'))
     args = parser.parse_args()
-    summary = {'validate': validate, 'curve': curve, 'test': test, 'users': users, 'seeds': seeds, 'foundation': foundation}[args.step](load(), args.jobs)
+    summary = {'validate': validate, 'curve': curve, 'test': test, 'users': users, 'seeds': seeds, 'foundation': foundation, 'pooled': pooled}[args.step](load(), args.jobs)
     args.out.mkdir(parents=True, exist_ok=True)
     rounded = {str(name): {k: round(float(v), 4) if np.isscalar(v) else v for k, v in values.items()} for name, values in summary.items()}
     (args.out / f'{args.step}.json').write_text(json.dumps(rounded, indent=2) + '\n', encoding='utf-8')
