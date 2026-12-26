@@ -16,7 +16,7 @@ A *campaign* is a set of captures of the same malware, or that contact the same 
 ## Results
 
 **Short version.** LA-LST 2, a transformer designed for this data, clearly improves on the original LA-LST: F1 0.896 against 0.869 on 30 malware campaigns never seen in training.
-**It does not beat gradient boosting** (0.917), although it did in cross-validation. A second attempt, averaging 5 trained copies, did not change that. On computers in everyday use every model raises far too many false alarms:
+**It does not beat gradient boosting** (0.917), although it did in cross-validation. Two more attempts did not change that: averaging 5 trained copies, and adding TabICL, a transformer pretrained on millions of synthetic tables. Both won in cross-validation and lost narrowly on the test campaigns. On computers in everyday use every model raises far too many false alarms:
 at best 12.8 % of the servers they contact. This is a study, not a product.
 
 ### Part 1: many campaigns
@@ -88,6 +88,26 @@ compared once with boosting (also 5 seeds) on the test campaigns, and the result
 
 Same pattern as before: ahead in validation, behind on the test campaigns, and the difference is within the uncertainty of 30 campaigns. B did best on the
 test set, but it was not the candidate chosen beforehand, and its lead (+0.003) is far smaller than its interval: choosing it now would be choosing by the test set.
+
+**Third attempt: a pretrained transformer for tables** (`python campaigns.py foundation`). [TabICL](https://arxiv.org/abs/2602.11139) (2026) is a transformer
+pretrained on millions of synthetic tables. It is not trained on our data: it reads the training pairs as examples and predicts the others in one pass, a little like a
+language model answering from examples in its prompt. Tabular models of this kind lead current benchmarks. Same protocol as above: candidates and rule written down
+before any test prediction, the better one in validation (C1) compared once with boosting. The test campaigns are used for the third time here; part 2 below for the first time to judge a choice.
+
+| 5 seeds for LA-LST 2 and boosting | Validation F1 | Validation average precision | Test F1 | Test F1 advantage over boosting, 95 % interval | False alarms, infected machines | False alarms, everyday computers | F1 on part 2 |
+|---|---|---|---|---|---|---|---|
+| Gradient boosting | 0.858 | 0.938 | 0.912 | | 48.0 % | 36.5 % | 0.712 |
+| LA-LST 2 | 0.872 | 0.946 | 0.901 | −0.062 to +0.013 | 46.5 % | 48.2 % | 0.742 |
+| TabICL | 0.876 | 0.945 | 0.897 | −0.068 to +0.011 | 59.8 % | 54.3 % | 0.578 |
+| **C1: LA-LST 2 + TabICL** (chosen) | **0.882** | **0.950** | 0.906 | −0.030 to +0.008 | 55.1 % | 50.8 % | 0.698 |
+
+C1 is the best model in validation, ahead of boosting in each of the 3 divisions (0.880 to 0.883 against 0.857 to 0.860), and it still loses on the test campaigns and on part 2.
+The two columns of false alarms show why: TabICL raises many more alarms on traffic unlike its examples (harmless connections of infected machines, everyday computers,
+another measuring tool). Validation campaigns resemble the training ones more than new campaigns do, and boosting copes best with the difference. On part 2, averaging 5
+copies of LA-LST 2 helps it (F1 0.742, average precision 0.847 against 0.772 for one copy), but that was not the candidate chosen.
+
+Also measured in validation, with scripts that are not in this repository: CatBoost 0.855, LightGBM 0.849, RealMLP 0.818, TabM 0.803 (F1), none of them better
+than boosting; and fine-tuning TabICL on our data on a GPU, which changed nothing (0.874 with and without, same examples).
 
 **Adding everyday computers to the training set.** Each one is tested by a model trained with the others, never with itself:
 
@@ -195,6 +215,7 @@ python campaigns.py test
 python campaigns.py users
 python campaigns.py curve
 python campaigns.py seeds
+python campaigns.py foundation   # needs tabicl, about an hour on 16 cores and 16 GB
 
 # Build the dataset again from the public logs (1.6 GB, about 40 minutes)
 python collect.py --logs data/zeek --tranco data/top-1m.csv
@@ -207,6 +228,7 @@ python main.py --data data/flowFeatures.csv --seeds 0 1 2 3 4 --out results/all_
 python main.py --data data/flowFeatures.csv --seeds 0 1 2 3 4 --out results/tcp --tcp-only
 python main.py --data data/flowFeatures.csv --seeds 0 1 2 3 4 --out results/tcp_new_campaigns --tcp-only --folds 3
 python cross_dataset.py --data data/flowFeatures.csv
+python cross_dataset.py --data data/flowFeatures.csv --foundation --out results/campaigns/cross_dataset_foundation.json
 
 python -m pytest
 ```
