@@ -1,5 +1,25 @@
 {
-  "boosting_x5": {
+  "random_forest": {
+    "precision": 0.9106,
+    "recall": 0.7999,
+    "f1": 0.8516,
+    "average_precision": 0.9413,
+    "false_alarms_normal_machines": 0.0331,
+    "false_alarms_background": 0.2575,
+    "auc_same_machines": 0.8592,
+    "infected_captures_found": 0.9509,
+    "f1_by_division": [
+      0.8583,
+      0.8484,
+      0.8483
+    ],
+    "f1_advantage_over_boosting": [
+      -0.027,
+      -0.008
+    ],
+    "false_alarms_everyday_computers": 0.2891
+  },
+  "boosting": {
     "precision": 0.9188,
     "recall": 0.8282,
     "f1": 0.8711,
@@ -12,9 +32,10 @@
       0.8765,
       0.8688,
       0.8681
-    ]
+    ],
+    "false_alarms_everyday_computers": 0.3137
   },
-  "la_lst_2_x5": {
+  "connection_transformer": {
     "precision": 0.9194,
     "recall": 0.8185,
     "f1": 0.866,
@@ -28,10 +49,11 @@
       0.8607,
       0.8636
     ],
-    "f1_advantage_over_boosting_x5": [
+    "f1_advantage_over_boosting": [
       -0.028,
       0.018
-    ]
+    ],
+    "false_alarms_everyday_computers": 0.4484
   },
   "tabicl": {
     "precision": 0.8981,
@@ -47,12 +69,13 @@
       0.8823,
       0.8908
     ],
-    "f1_advantage_over_boosting_x5": [
+    "f1_advantage_over_boosting": [
       -0.003,
       0.044
-    ]
+    ],
+    "false_alarms_everyday_computers": 0.5254
   },
-  "C1_la_lst_2_x5_and_tabicl": {
+  "detector": {
     "precision": 0.9124,
     "recall": 0.8656,
     "f1": 0.8883,
@@ -66,29 +89,11 @@
       0.886,
       0.8868
     ],
-    "f1_advantage_over_boosting_x5": [
+    "f1_advantage_over_boosting": [
       0.002,
       0.038
-    ]
-  },
-  "B_la_lst_2_x5_and_boosting_x5": {
-    "precision": 0.9247,
-    "recall": 0.8307,
-    "f1": 0.8752,
-    "average_precision": 0.9508,
-    "false_alarms_normal_machines": 0.0218,
-    "false_alarms_background": 0.2751,
-    "auc_same_machines": 0.8574,
-    "infected_captures_found": 0.9594,
-    "f1_by_division": [
-      0.8795,
-      0.8754,
-      0.8706
     ],
-    "f1_advantage_over_boosting_x5": [
-      -0.003,
-      0.015
-    ]
+    "false_alarms_everyday_computers": 0.4808
   },
   "sizes": {
     "pairs": 8850.0,
