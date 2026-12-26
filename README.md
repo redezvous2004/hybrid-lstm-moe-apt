@@ -43,8 +43,8 @@ so that every pair is scored by a model that never saw its campaign. Repeated wi
 **Source.** All data comes from the public captures of the [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-malware)
 (CTU, Malware Capture Facility Project, https://mcfp.felk.cvut.cz/publicDatasets/): machines infected on purpose (`CTU-Malware-Capture-Botnet-*`), clean machines
 (`CTU-Normal-*`), and computers used normally by people, later infected (`CTU-Mixed-Capture-*`). Only the beginning of their [Zeek](https://zeek.org) connection logs was used,
-never the packets nor the malware. `dataset/test_captures.txt` lists the captures of that source that form the test set. The computed dataset (`dataset/campaigns.npz`)
-is not included in this repository.
+never the packets nor the malware. `collect.py` downloads them and builds `dataset/campaigns.npz` (not included in this repository);
+`dataset/test_captures.txt` lists the captures of that source that form the test set.
 
 **One example** is a pair *(machine, server)* observed during exactly one hour, from its first connection. Only TCP pairs that exchanged data both ways.
 
@@ -66,7 +66,7 @@ is not included in this repository.
 | Test set (drawn once, before any training) | 714 | 127 | 1,232 | 30 |
 | Everyday computers (6 captures, 5 people) | | | 3,860 | |
 
-**What the models see**, computed from the connection logs; no address, name, port number or date:
+**What the models see**, computed by `utils/behaviour.py`; no address, name, port number or date:
 
 - the **sequence of connections** of the hour, at most 60, each with 8 numbers: bytes and packets each way, duration, time since the previous one, web port or not, answered or not;
 - **45 features of the hour**: number of connections and of active minutes, regularity of the waits between connections, share of unanswered or empty connections,
@@ -109,7 +109,9 @@ All models give more weight to the rare harmless traffic of infected machines: w
 ```bash
 pip install -r requirements.txt
 
-# needs dataset/campaigns.npz (not included), with the arrays described in campaigns.load()
+# Build dataset/campaigns.npz from the public logs (1.6 GB, about 40 minutes); --tranco: https://tranco-list.eu/top-1m.csv.zip, unzipped
+python collect.py --logs data/zeek --tranco data/top-1m.csv
+
 python campaigns.py compare   # main table; about 50 minutes on a free Colab T4 GPU
 python campaigns.py validate
 python campaigns.py test
@@ -119,6 +121,8 @@ Results are written to `results/`. On a CPU the Connection Transformer gives sli
 
 | Path | Content |
 |---|---|
+| `collect.py` | Download the logs, label the pairs, form the campaigns, split |
+| `utils/behaviour.py` | One hour of a pair → sequence of connections + 45 features |
 | `models/connection_transformer.py` | Connection Transformer |
 | `campaigns.py` | Training of every model, the three evaluations |
 | `dataset/test_captures.txt` | Captures of the public source that form the test set |
