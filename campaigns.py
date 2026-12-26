@@ -1,4 +1,4 @@
-"""Compare the detector with gradient boosting and a random forest on the campaigns of dataset/campaigns.npz (not included, see the README).
+"""Compare the detector with gradient boosting and a random forest on the campaigns of dataset/campaigns.npz (built by collect.py).
 
     python campaigns.py validate   # 5-fold cross-validation by campaign inside the training set, 3 divisions: used to design the detector
     python campaigns.py test       # train on the training set, score the 30 test campaigns and the everyday computers
