@@ -22,22 +22,6 @@ so that every pair is scored by a model that never saw its campaign. Repeated wi
   48 % of the servers contacted by everyday computers against 31 % for boosting. No model here is ready for real use.
 - The gain comes from combining the two: each transformer alone is not clearly better than boosting.
 
-**Two other checks, where the detector is not better**:
-
-| F1 | Validation, 63 training campaigns | Test, 30 campaigns kept aside | Other dataset, other measuring tool |
-|---|---|---|---|
-| Random forest | 0.824 | 0.905 | **0.739** |
-| Gradient boosting | 0.858 | **0.912** | 0.712 |
-| Connection Transformer | 0.871 | 0.904 | 0.717 |
-| TabICL | 0.875 | 0.895 | 0.578 |
-| **Detector** | **0.880** | 0.904 | 0.691 |
-
-- **Validation** (`python campaigns.py validate`) is where the detector was designed, about 70 variants: its lead there is optimistic. Boosting was tuned too (best of 15 settings).
-- **Test** (`python campaigns.py test`): the detector is 0.008 behind boosting, interval −0.040 to +0.008. 30 campaigns cannot tell apart two models 1 point apart;
-  that is why the main comparison uses all 93. The test campaigns are part of them.
-- **Other dataset**: 1,029 pairs, 152 malicious, from other captures converted by CICFlowMeter instead of Zeek, not included (private).
-  Trained on the 81 campaigns that share no server with it. All models find about 95 % of the malicious pairs with far too many false alarms; TabICL suffers most.
-
 ## Data
 
 **Source.** All data comes from the public captures of the [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-malware)
@@ -134,7 +118,7 @@ Results are written to `results/`. On a CPU the Connection Transformer gives sli
 - Too many false alarms on everyday computers for real use. The variety of normal traffic is what the models lack most; only 6 such captures are public here.
 - Most captures date from 2013 to 2018. More recent malware may behave differently.
 - TCP only, and only servers that answered: malware that uses DNS or UDP is not covered.
-- The detector's lead is small and holds on the 93 campaigns, not on the 30 test campaigns alone nor on the other dataset.
+- The detector's lead is small and holds on the 93 campaigns, not on the 30 test campaigns alone (F1 0.904 against 0.912 for boosting) nor on a private dataset measured with another tool (0.691 against 0.712).
 
 ## History
 
