@@ -101,29 +101,4 @@ python campaigns.py validate
 python campaigns.py test
 ```
 
-Results are written to `results/`. On a CPU the Connection Transformer gives slightly different numbers than on a GPU.
-
-| Path | Content |
-|---|---|
-| `collect.py` | Download the logs, label the pairs, form the campaigns, split |
-| `utils/behaviour.py` | One hour of a pair → sequence of connections + 45 features |
-| `models/connection_transformer.py` | Connection Transformer |
-| `campaigns.py` | Training of every model, the three evaluations |
-| `dataset/test_captures.txt` | Captures of the public source that form the test set |
-| `results/` | Numbers of the README: `compare`, `validate`, `test`, and the other dataset |
-
-## Limits
-
-- Labels are inferred: a harmless but little-known site visited by an infected machine counts as malicious.
-- Too many false alarms on everyday computers for real use. The variety of normal traffic is what the models lack most; only 6 such captures are public here.
-- Most captures date from 2013 to 2018. More recent malware may behave differently.
-- TCP only, and only servers that answered: malware that uses DNS or UDP is not covered.
-- The detector's lead is small and holds on the 93 campaigns, not on the 30 test campaigns alone (F1 0.904 against 0.912 for boosting) nor on a private dataset measured with another tool (0.691 against 0.712).
-
-## History
-
-This repository started as an LSTM + Switch Transformer (mixture of experts) with GAN augmentation, on one CICFlowMeter dataset. On that dataset, counting flows did as well,
-because infected machines had been recorded for weeks and normal ones for minutes. Hence the one-hour pairs and the campaigns above. The original model and every
-intermediate study are kept in the history: [commit `185ccd0`](../../tree/185ccd04f8845a43b65f1a4c1250d93b30591af7).
-
 Data: Garcia, Sebastian. *Malware Capture Facility Project*, https://stratosphereips.org. For research purposes; check the licences of the datasets before any other use.
